@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, onMounted, watch } from 'vue';
+import { ref, computed, onMounted, watch } from 'vue';
 import { db } from '../db';
 import { useScope, type LevelScope } from '../composables/useScope';
 
@@ -17,6 +17,14 @@ const dueCount = ref(0);
 const completedToday = ref(0);
 const dailyTarget = ref(Number(localStorage.getItem('dailyTarget')) || 20);
 
+const todayPercent = computed(() =>
+  Math.min(100, Math.round((completedToday.value / Math.max(1, dailyTarget.value)) * 100))
+);
+
+const masteredPercent = computed(() =>
+  totalQuestions.value > 0 ? Math.round((masteredCount.value / totalQuestions.value) * 1000) / 10 : 0
+);
+
 const loadStats = async () => {
   dailyTarget.value = Number(localStorage.getItem('dailyTarget')) || 20;
   const now = Date.now();
@@ -31,7 +39,6 @@ const loadStats = async () => {
     totalQuestions.value = keys.length;
   }
 
-  // 单次遍历聚合统计所有状态指标，极大降低游标开销
   let mastered = 0;
   let learning = 0;
   let fresh = 0;
@@ -55,7 +62,6 @@ const loadStats = async () => {
   newCount.value = fresh;
   dueCount.value = due;
 
-  // 统计今日完成打卡流水
   if (levelQuestionIds) {
     completedToday.value = await db.logs
       .where('timestamp')
@@ -79,120 +85,117 @@ onMounted(loadStats);
 
 <template>
   <div class="dashboard slide-up">
-    <!-- Header Hero -->
-    <div class="hero-section">
-      <div class="hero-text">
-        <div class="hero-title-row">
-          <h1>欢迎来到 豆英语</h1>
-          <div class="level-tabs">
-            <button 
-              v-for="lvl in ['ALL', 'TEM-4', 'TEM-8']" 
-              :key="lvl"
-              class="level-tab-btn" 
-              :class="{ active: currentScope === lvl }"
-              @click="setScope(lvl as LevelScope)"
-            >
-              {{ lvl === 'ALL' ? '综合总览' : lvl }}
-            </button>
-          </div>
-        </div>
-        <p>精琢词义辨析，拿下专四专八。{{ currentScope === 'ALL' ? '综合题库' : currentScope + ' 专项' }}今天也要坚持打卡哦！</p>
+    <!-- Compact Top Header -->
+    <div class="dash-header">
+      <div class="dash-title-group">
+        <h1>学习概览</h1>
+        <p class="dash-subtitle">
+          {{ currentScope === 'ALL' ? '专四 & 专八综合题库' : currentScope + ' 专项词库' }} · 精准近义词辨析
+        </p>
       </div>
-      <div class="hero-progress-circle">
-        <svg viewBox="0 0 36 36" class="circular-chart">
-          <path class="circle-bg"
-            d="M18 2.0845
-              a 15.9155 15.9155 0 0 1 0 31.831
-              a 15.9155 15.9155 0 0 1 0 -31.831"
-          />
-          <path class="circle"
-            :stroke-dasharray="`${Math.min(100, Math.round((completedToday / dailyTarget) * 100))}, 100`"
-            d="M18 2.0845
-              a 15.9155 15.9155 0 0 1 0 31.831
-              a 15.9155 15.9155 0 0 1 0 -31.831"
-          />
-          <text x="18" y="20.35" class="percentage">{{ Math.min(100, Math.round((completedToday / dailyTarget) * 100)) }}%</text>
-        </svg>
-        <div class="circle-label">
-          <span class="count">{{ completedToday }}/{{ dailyTarget }}</span>
-          <span>今日目标</span>
+      <div class="level-tabs" role="tablist" aria-label="学段切换">
+        <button
+          v-for="lvl in ['ALL', 'TEM-4', 'TEM-8']"
+          :key="lvl"
+          type="button"
+          class="level-tab-btn"
+          :class="{ active: currentScope === lvl }"
+          @click="setScope(lvl as LevelScope)"
+        >
+          {{ lvl === 'ALL' ? '综合' : lvl }}
+        </button>
+      </div>
+    </div>
+
+    <!-- Daily Progress Bar Card -->
+    <div class="progress-panel">
+      <div class="progress-row">
+        <div class="progress-label-group">
+          <span class="progress-dot teal" aria-hidden="true"></span>
+          <span class="progress-title">今日打卡进度</span>
+        </div>
+        <div class="progress-meta">
+          <strong>{{ completedToday }}</strong> / {{ dailyTarget }} 题
+          <span class="progress-pct">({{ todayPercent }}%)</span>
+        </div>
+      </div>
+      <div class="progress-track">
+        <div class="progress-fill teal" :style="{ width: `${todayPercent}%` }"></div>
+      </div>
+
+      <div class="progress-row secondary">
+        <div class="progress-label-group">
+          <span class="progress-dot amber" aria-hidden="true"></span>
+          <span class="progress-title">今日待复习</span>
+        </div>
+        <div class="progress-meta">
+          <strong class="amber-text">{{ dueCount }}</strong> 题到期
+          <span class="progress-pct">· 词库已熟记 {{ masteredPercent }}%</span>
         </div>
       </div>
     </div>
 
-    <!-- Quick Stats Grid -->
-    <div class="stats-grid">
-      <div class="stat-card glass-card">
-        <div class="stat-icon due">
-          <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-            <path stroke-linecap="round" stroke-linejoin="round" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
-          </svg>
-        </div>
-        <div class="stat-info">
-          <div class="stat-number">{{ dueCount }}</div>
-          <p>今日待复习</p>
-        </div>
-      </div>
-
-      <div class="stat-card glass-card">
-        <div class="stat-icon mastered">
-          <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-            <path stroke-linecap="round" stroke-linejoin="round" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
-          </svg>
-        </div>
-        <div class="stat-info">
-          <div class="stat-number">{{ masteredCount }}</div>
-          <p>已熟记词汇</p>
-        </div>
-      </div>
-
-      <div class="stat-card glass-card">
-        <div class="stat-icon learning">
-          <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-            <path stroke-linecap="round" stroke-linejoin="round" d="M12 6.253v13m0-13C10.832 5.477 9.246 5 7.5 5S4.168 5.477 3 6.253v13C4.168 18.477 5.754 18 7.5 18s3.332.477 4.5 1.253m0-13C13.168 5.477 14.754 5 16.5 5c1.747 0 3.332.477 4.5 1.253v13C19.832 18.477 18.247 18 16.5 18c-1.746 0-3.332.477-4.5 1.253" />
-          </svg>
-        </div>
-        <div class="stat-info">
-          <div class="stat-number">{{ learningCount }}</div>
-          <p>记忆曲线中</p>
-        </div>
-      </div>
-
-      <div class="stat-card glass-card">
-        <div class="stat-icon total">
-          <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-            <path stroke-linecap="round" stroke-linejoin="round" d="M4 6h16M4 10h16M4 14h16M4 18h16" />
-          </svg>
-        </div>
-        <div class="stat-info">
-          <div class="stat-number">{{ totalQuestions }}</div>
-          <p>总词组题量</p>
-        </div>
-      </div>
-    </div>
-
-    <!-- Actions Section -->
+    <!-- Primary Action Cards (Balanced Semantic Tints) -->
     <div class="action-section">
-      <div class="action-card glass-card study-card">
-        <h2>开始学习</h2>
-        <p>随机挑战词汇近义词辨析题，自动过滤您已经完全熟记的题目。</p>
-        <button @click="emit('navigate', 'quiz')" class="btn-primary">
-          立即开始
-          <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5" class="arrow">
+      <button type="button" @click="emit('navigate', 'quiz')" class="action-card study-card">
+        <div class="action-card-top">
+          <div class="action-icon teal">
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"></path>
+              <path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"></path>
+            </svg>
+          </div>
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" class="action-arrow" aria-hidden="true">
             <path stroke-linecap="round" stroke-linejoin="round" d="M14 5l7 7m0 0l-7 7m7-7H3" />
           </svg>
-        </button>
-      </div>
+        </div>
+        <div class="action-card-body">
+          <h2>开始学习</h2>
+          <p>近义词辨析挑战 · 剩余 {{ newCount }} 道未学新题</p>
+        </div>
+      </button>
 
-      <div class="action-card glass-card review-card">
-        <h2>智能复习</h2>
-        <p>根据您的记忆曲线（SM-2 算法），系统已经自动挑选出最适合今天复习的错题。</p>
-        <button @click="emit('navigate', 'review')" class="btn-primary" :disabled="dueCount === 0" :class="{ disabled: dueCount === 0 }">
-          {{ dueCount > 0 ? '开始复习' : '今日复习已完成' }}
-          <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5" class="arrow">
+      <button
+        type="button"
+        @click="emit('navigate', 'review')"
+        class="action-card review-card"
+        :class="{ empty: dueCount === 0 }"
+      >
+        <div class="action-card-top">
+          <div class="action-icon amber">
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.57-8.38l5.67-5.67"></path>
+            </svg>
+          </div>
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" class="action-arrow" aria-hidden="true">
             <path stroke-linecap="round" stroke-linejoin="round" d="M14 5l7 7m0 0l-7 7m7-7H3" />
           </svg>
-        </button>
+        </div>
+        <div class="action-card-body">
+          <h2>智能复习</h2>
+          <p v-if="dueCount > 0">记忆曲线调度 · 今日 {{ dueCount }} 题待巩固</p>
+          <p v-else>今日到期复习任务已清空</p>
+        </div>
+      </button>
+    </div>
+
+    <!-- Compact Semantic Stat Strip -->
+    <div class="stats-strip">
+      <div class="stat-cell">
+        <div class="stat-number amber">{{ dueCount }}</div>
+        <div class="stat-label">待复习</div>
+      </div>
+      <div class="stat-cell">
+        <div class="stat-number blue">{{ learningCount }}</div>
+        <div class="stat-label">学习中</div>
+      </div>
+      <div class="stat-cell">
+        <div class="stat-number emerald">{{ masteredCount }}</div>
+        <div class="stat-label">已熟记</div>
+      </div>
+      <div class="stat-cell">
+        <div class="stat-number slate">{{ totalQuestions }}</div>
+        <div class="stat-label">总题量</div>
       </div>
     </div>
   </div>
@@ -202,69 +205,53 @@ onMounted(loadStats);
 .dashboard {
   display: flex;
   flex-direction: column;
-  gap: 2.5rem;
+  gap: 1.5rem;
+  max-width: 860px;
+  margin: 0 auto;
 }
 
-.hero-section {
+.dash-header {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  background: linear-gradient(135deg, var(--primary-light), rgba(255, 255, 255, 0.4));
-  border: 1px solid var(--glass-border);
-  padding: 2.5rem;
-  border-radius: var(--radius-lg);
-  gap: 2rem;
-  box-shadow: var(--shadow-sm);
-}
-
-[data-theme="dark"] .hero-section {
-  background: linear-gradient(135deg, var(--primary-light), rgba(15, 23, 42, 0.2));
-}
-
-@media (max-width: 640px) {
-  .hero-section {
-    flex-direction: column;
-    text-align: center;
-    padding: 2rem 1.5rem;
-  }
-}
-
-.hero-title-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
   flex-wrap: wrap;
-  gap: 1.25rem;
-  margin-bottom: 0.75rem;
+  gap: 1rem;
+}
+
+.dash-title-group h1 {
+  font-size: clamp(1.5rem, 3.5vw, 1.85rem);
+  margin-bottom: 0.2rem;
+  color: var(--text-main);
+}
+
+.dash-subtitle {
+  font-size: 0.9rem;
+  color: var(--text-muted);
 }
 
 .level-tabs {
   display: flex;
-  background: rgba(255, 255, 255, 0.4);
-  padding: 0.25rem;
-  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  padding: 0.2rem;
+  border-radius: var(--radius-sm);
   border: 1px solid var(--border-color);
-  gap: 0.25rem;
-}
-
-[data-theme="dark"] .level-tabs {
-  background: rgba(15, 23, 42, 0.5);
+  gap: 0.2rem;
 }
 
 .level-tab-btn {
-  padding: 0.5rem 0.9rem;
-  min-height: 36px;
+  padding: 0.42rem 0.85rem;
+  min-height: 34px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  font-size: 0.8rem;
+  font-size: 0.82rem;
   font-weight: 600;
-  border-radius: var(--radius-sm);
+  border-radius: 6px;
   background: transparent;
   color: var(--text-muted);
   border: none;
   cursor: pointer;
-  transition: all 0.2s;
+  transition: background-color 0.15s ease, color 0.15s ease;
 }
 
 .level-tab-btn:hover {
@@ -275,171 +262,300 @@ onMounted(loadStats);
   background: var(--primary);
   color: var(--text-on-primary);
   font-weight: 700;
-  box-shadow: 0 2px 8px var(--primary-light);
 }
 
-.hero-text h1 {
-  font-size: clamp(2rem, 6vw, 3rem);
-  margin-bottom: 0;
-  background: linear-gradient(135deg, var(--text-main) 20%, var(--primary));
-  -webkit-background-clip: text;
-  -webkit-text-fill-color: transparent;
-  line-height: 1.1;
-  letter-spacing: -0.03em;
-}
-
-.hero-text p {
-  font-size: clamp(1rem, 3vw, 1.15rem);
-  color: var(--text-muted);
-}
-
-.hero-progress-circle {
+/* Progress Panel */
+.progress-panel {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-lg);
+  padding: 1.35rem 1.5rem;
+  box-shadow: var(--shadow-sm);
   display: flex;
   flex-direction: column;
+  gap: 0.75rem;
+}
+
+.progress-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+
+.progress-row.secondary {
+  padding-top: 0.65rem;
+  border-top: 1px solid var(--border-color);
+}
+
+.progress-label-group {
+  display: flex;
   align-items: center;
   gap: 0.5rem;
+}
+
+.progress-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
   flex-shrink: 0;
 }
 
-.circular-chart {
-  width: 90px;
-  height: 90px;
+.progress-dot.teal {
+  background: var(--primary);
 }
 
-.circle-bg {
-  fill: none;
-  stroke: var(--border-color);
-  stroke-width: 2.8;
+.progress-dot.amber {
+  background: var(--warning);
 }
 
-.circle {
-  fill: none;
-  stroke: var(--primary);
-  stroke-width: 2.8;
-  stroke-linecap: round;
-  transition: stroke-dasharray 0.3s ease;
+.progress-title {
+  font-size: 0.92rem;
+  font-weight: 600;
+  color: var(--text-main);
 }
 
-.percentage {
-  fill: var(--text-main);
-  font-family: var(--font-display);
-  font-weight: 700;
-  font-size: 0.55rem;
-  text-anchor: middle;
-}
-
-.circle-label {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  font-size: 0.75rem;
+.progress-meta {
+  font-size: 0.88rem;
   color: var(--text-muted);
 }
 
-.circle-label .count {
-  font-weight: 700;
+.progress-meta strong {
   color: var(--text-main);
-}
-
-.stats-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
-  gap: 1.5rem;
-}
-
-.stat-card {
-  display: flex;
-  align-items: center;
-  gap: 1.25rem;
-  padding: 1.5rem;
-}
-
-.stat-icon {
-  width: 48px;
-  height: 48px;
-  border-radius: var(--radius-md);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.stat-icon svg {
-  width: 24px;
-  height: 24px;
-}
-
-.stat-icon.due { background-color: var(--warning-light); color: var(--warning); }
-.stat-icon.mastered { background-color: var(--success-light); color: var(--success); }
-.stat-icon.learning { background-color: var(--info-light); color: var(--info); }
-.stat-icon.total { background-color: var(--primary-light); color: var(--primary); }
-
-.stat-info .stat-number {
-  font-family: var(--font-display);
   font-weight: 700;
-  letter-spacing: -0.02em;
-  color: var(--text-main);
-  font-size: 1.85rem;
-  line-height: 1;
-  margin-bottom: 0.25rem;
 }
 
-.stat-info p {
-  font-size: 0.85rem;
+.progress-meta strong.amber-text {
+  color: var(--warning);
 }
 
+.progress-pct {
+  color: var(--text-muted);
+  margin-left: 0.25rem;
+}
+
+.progress-track {
+  width: 100%;
+  height: 8px;
+  background: var(--bg-subtle);
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  transition: width 0.35s ease;
+}
+
+.progress-fill.teal {
+  background: var(--primary);
+}
+
+/* Action Cards */
 .action-section {
   display: grid;
-  grid-template-columns: 1fr;
-  gap: 1.5rem;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1rem;
 }
 
-@media (min-width: 768px) {
+@media (max-width: 560px) {
   .action-section {
-    grid-template-columns: 1fr 1fr;
+    gap: 0.75rem;
   }
 }
 
 .action-card {
   display: flex;
   flex-direction: column;
-  gap: 1rem;
-  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1.15rem;
+  padding: 1.35rem 1.4rem;
+  border-radius: var(--radius-lg);
+  text-align: left;
+  border: 1px solid var(--border-color);
+  transition: border-color 0.15s ease, transform 0.15s ease, box-shadow 0.15s ease;
+  box-shadow: var(--shadow-sm);
 }
 
-.action-card h2 {
-  font-size: 1.5rem;
+.action-card:hover {
+  transform: translateY(-2px);
+  box-shadow: var(--shadow-md);
 }
 
-.action-card p {
-  flex: 1;
-  font-size: 0.95rem;
-  margin-bottom: 0.5rem;
+.action-card:active {
+  transform: translateY(0);
 }
 
-.btn-primary .arrow {
-  width: 16px;
-  height: 16px;
-  transition: transform 0.2s ease;
+.action-card.study-card {
+  background: var(--teal-soft);
+  border-color: var(--teal-border);
 }
 
-.btn-primary:hover .arrow {
-  transform: translateX(4px);
+.action-card.study-card:hover {
+  border-color: var(--primary);
 }
 
-.btn-primary.disabled {
-  background: var(--border-color);
+.action-card.review-card {
+  background: var(--amber-soft);
+  border-color: var(--amber-border);
+}
+
+.action-card.review-card:hover {
+  border-color: var(--warning);
+}
+
+.action-card.review-card.empty {
+  opacity: 0.85;
+}
+
+.action-card-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  width: 100%;
+}
+
+.action-icon {
+  width: 42px;
+  height: 42px;
+  border-radius: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #ffffff;
+}
+
+.action-icon.teal {
+  background: var(--primary);
+  color: var(--text-on-primary);
+}
+
+.action-icon.amber {
+  background: var(--warning);
+  color: #ffffff;
+}
+
+.action-icon svg {
+  width: 21px;
+  height: 21px;
+}
+
+.action-arrow {
+  width: 18px;
+  height: 18px;
+  color: var(--text-muted);
+  transition: transform 0.15s ease;
+}
+
+.action-card:hover .action-arrow {
+  transform: translateX(3px);
+}
+
+.action-card.study-card .action-arrow {
+  color: var(--primary);
+}
+
+.action-card.review-card .action-arrow {
+  color: var(--warning);
+}
+
+.action-card-body h2 {
+  font-size: 1.18rem;
+  margin-bottom: 0.3rem;
   color: var(--text-main);
-  opacity: 0.75;
-  box-shadow: none;
-  cursor: not-allowed;
 }
 
-.btn-primary.disabled:hover {
-  transform: none;
-  box-shadow: none;
+.action-card-body p {
+  font-size: 0.85rem;
+  color: var(--text-muted);
+  line-height: 1.45;
 }
 
-.btn-primary.disabled .arrow {
-  display: none;
+/* Stats Strip */
+.stats-strip {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  background: var(--bg-surface);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sm);
+  overflow: hidden;
+}
+
+.stat-cell {
+  padding: 1.2rem 0.75rem;
+  text-align: center;
+  border-right: 1px solid var(--border-color);
+}
+
+.stat-cell:last-child {
+  border-right: none;
+}
+
+.stat-number {
+  font-family: var(--font-display);
+  font-size: 1.65rem;
+  font-weight: 700;
+  line-height: 1.15;
+  margin-bottom: 0.25rem;
+}
+
+.stat-number.amber { color: var(--warning); }
+.stat-number.blue { color: var(--info); }
+.stat-number.emerald { color: var(--success); }
+.stat-number.slate { color: var(--text-main); }
+
+.stat-label {
+  font-size: 0.8rem;
+  color: var(--text-muted);
+  font-weight: 500;
+}
+
+@media (max-width: 640px) {
+  .progress-panel {
+    padding: 1.1rem 1.15rem;
+  }
+
+  .action-card {
+    padding: 1.05rem 1rem;
+    gap: 0.85rem;
+  }
+
+  .action-icon {
+    width: 36px;
+    height: 36px;
+  }
+
+  .action-icon svg {
+    width: 18px;
+    height: 18px;
+  }
+
+  .action-card-body h2 {
+    font-size: 1.05rem;
+  }
+
+  .action-card-body p {
+    font-size: 0.78rem;
+  }
+
+  .stats-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .stat-cell:nth-child(2) {
+    border-right: none;
+  }
+
+  .stat-cell:nth-child(1),
+  .stat-cell:nth-child(2) {
+    border-bottom: 1px solid var(--border-color);
+  }
+
+  .stat-number {
+    font-size: 1.45rem;
+  }
 }
 </style>

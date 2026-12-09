@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import { ref } from 'vue';
-import { TAXONOMY_MECHANISMS } from '../db';
+import { ref, computed } from 'vue';
+import { TAXONOMY_MECHANISMS, calculateSM2 } from '../db';
 
 const copySuccess = ref(false);
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   visible: boolean;
   isCorrect: boolean;
   answer: string;
@@ -16,16 +16,48 @@ const props = defineProps<{
   optionsList: string[];
   taxonomyNotes?: string;
   mechanism?: string;
-}>();
+  prevInterval?: number;
+  prevEase?: number;
+  prevRepetitions?: number;
+  isReviewMode?: boolean;
+}>(), {
+  prevInterval: 0,
+  prevEase: 2.5,
+  prevRepetitions: 0,
+  isReviewMode: false,
+});
 
 const emit = defineEmits<{
-  (e: 'next'): void;
   (e: 'toggleMaster'): void;
   (e: 'rateDifficulty', quality: number): void;
 }>();
 
+const orderedAnalysis = computed(() => {
+  const entries = Object.entries(props.analysis || {});
+  return entries.sort(([wordA], [wordB]) => {
+    const score = (w: string) => {
+      if (w === props.answer) return 0;
+      if (!props.isCorrect && w === props.userChoice) return 1;
+      return 2;
+    };
+    return score(wordA) - score(wordB);
+  });
+});
+
+const intervalHints = computed(() => {
+  const hard = calculateSM2(3, props.prevInterval, props.prevEase, props.prevRepetitions).interval;
+  const good = calculateSM2(4, props.prevInterval, props.prevEase, props.prevRepetitions).interval;
+  const easy = calculateSM2(5, props.prevInterval, props.prevEase, props.prevRepetitions).interval;
+  return {
+    again: props.isReviewMode ? '本轮重练' : '1天',
+    hard: `${hard}天`,
+    good: `${good}天`,
+    easy: `${easy}天`,
+  };
+});
+
 const copyPrompt = () => {
-const prompt = `我遇到了一道英语题：
+  const prompt = `我遇到了一道英语题：
 ${props.questionText}
 
 我的选择是：${props.userChoice || '（未选择）'}
@@ -35,7 +67,7 @@ ${props.questionText}
 请完成以下两项任务：
 1. 请保持独立思考并首先评估：这道题干本身是否存在语法、搭配语境或逻辑上的错误？给定的“正确答案”是否真的是最佳选项？如果有错题或“中式英语”的嫌疑，请毫不犹豫地直接指出。
 2. 在确定题目无误（或指出问题）后，请详细解释这些选项词汇之间的微妙区别，并说明为什么在这个特定语境下应该选 ${props.answer} 而不能选 ${props.userChoice}。`;
-  
+
   navigator.clipboard.writeText(prompt).then(() => {
     copySuccess.value = true;
     setTimeout(() => {
@@ -47,355 +79,469 @@ ${props.questionText}
 
 <template>
   <div v-if="visible" class="explanation-sheet scale-in" aria-live="polite">
-    <div class="header">
-      <div class="result-badge" :class="isCorrect ? 'correct' : 'incorrect'">
-        <span v-if="isCorrect">✓ 答对了</span>
-        <span v-else>✗ 答错了（正确答案: <span class="highlight">{{ answer }}</span>）</span>
-      </div>
-      
-      <button @click="emit('toggleMaster')" class="btn-master" :class="{ mastered: isMastered }">
-        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather feather-bookmark">
-          <path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"></path>
-        </svg>
-        {{ isMastered ? '已熟记' : '标记熟记' }}
-      </button>
-    </div>
+    <!-- 紧凑头部：对错状态 + 考点标签 + 快捷操作 -->
+    <div class="sheet-header">
+      <div class="status-group">
+        <span class="result-text" :class="isCorrect ? 'correct' : 'incorrect'">
+          <template v-if="isCorrect">✓ 答对了</template>
+          <template v-else>✗ 答错了 · 正确答案：<strong class="answer-word">{{ answer }}</strong></template>
+        </span>
 
-    <div class="content">
-      <div class="section translation-section">
-        <h4>译文</h4>
-        <p class="translation">{{ translation }}</p>
+        <span
+          v-if="mechanism && TAXONOMY_MECHANISMS[mechanism as keyof typeof TAXONOMY_MECHANISMS]"
+          class="mech-pill"
+          :class="'mech-' + mechanism.toLowerCase()"
+        >
+          {{ TAXONOMY_MECHANISMS[mechanism as keyof typeof TAXONOMY_MECHANISMS].label }}
+        </span>
       </div>
 
-      <div v-if="mechanism || taxonomyNotes" class="section taxonomy-section">
-        <h4>考点机制与辨析</h4>
-        <div class="taxonomy-box">
-          <span 
-            v-if="mechanism && TAXONOMY_MECHANISMS[mechanism as keyof typeof TAXONOMY_MECHANISMS]" 
-            class="mech-tag"
-            :class="'mech-' + mechanism.toLowerCase()"
-          >
-            {{ TAXONOMY_MECHANISMS[mechanism as keyof typeof TAXONOMY_MECHANISMS].label }}
-          </span>
-          <span v-if="taxonomyNotes" class="taxonomy-desc">{{ taxonomyNotes }}</span>
-        </div>
-      </div>
+      <div class="header-actions">
+        <button
+          type="button"
+          class="action-chip"
+          :class="{ success: copySuccess }"
+          @click="copyPrompt"
+          title="复制提示词给 AI 深入解析"
+        >
+          <svg v-if="!copySuccess" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
+            <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
+          </svg>
+          <svg v-else xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polyline points="20 6 9 17 4 12"></polyline>
+          </svg>
+          <span>{{ copySuccess ? '已复制' : 'AI 解析' }}</span>
+        </button>
 
-      <div class="section analysis-section">
-        <div class="analysis-header">
-          <h4>近义词辨析</h4>
-          <button class="btn-copy" @click="copyPrompt" :class="{ 'success': copySuccess }" title="复制提示词给AI">
-            <template v-if="!copySuccess">
-              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather feather-copy"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
-              请 AI 深入解析
-            </template>
-            <template v-else>
-              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather feather-check"><polyline points="20 6 9 17 4 12"></polyline></svg>
-              已复制提示词！
-            </template>
-          </button>
-        </div>
-        <div class="analysis-list">
-          <div v-for="(detail, option) in analysis" :key="option" class="analysis-item" :class="{ 'correct-word': option === answer }">
-            <span class="word-badge">{{ option }}</span>
-            <p class="word-detail">{{ detail }}</p>
-          </div>
-        </div>
-      </div>
-      
-      <div class="section rate-section">
-        <h4>请评估此题难易度（将影响下次复习时间）</h4>
-        <div class="rate-buttons">
-          <button @click="emit('rateDifficulty', 5)" class="rate-btn easy">简单 (5)</button>
-          <button @click="emit('rateDifficulty', 4)" class="rate-btn medium">适中 (4)</button>
-          <button @click="emit('rateDifficulty', 3)" class="rate-btn hard">困难 (3)</button>
-          <button v-if="!isCorrect" @click="emit('rateDifficulty', 0)" class="rate-btn fail">答错 (0)</button>
-        </div>
+        <button
+          type="button"
+          @click="emit('toggleMaster')"
+          class="action-chip"
+          :class="{ mastered: isMastered }"
+        >
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"></path>
+          </svg>
+          <span>{{ isMastered ? '已熟记' : '熟记' }}</span>
+        </button>
       </div>
     </div>
 
-    <div class="footer">
-      <button @click="emit('next')" class="btn-next">
-        下一题
-        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" class="arrow">
-          <line x1="5" y1="12" x2="19" y2="12"></line>
-          <polyline points="12 5 19 12 12 19"></polyline>
-        </svg>
-      </button>
+    <!-- 译文与辨析要点 -->
+    <div class="translation-block">
+      <p class="translation-line">
+        <span class="inline-label">译文</span>
+        <span>{{ translation }}</span>
+      </p>
+      <p v-if="taxonomyNotes" class="taxonomy-note-line">
+        <span class="inline-label">要点</span>
+        <span>{{ taxonomyNotes }}</span>
+      </p>
+    </div>
+
+    <!-- 近义词辨析：细分割线词典列表 -->
+    <div class="analysis-list">
+      <div
+        v-for="[option, detail] in orderedAnalysis"
+        :key="option"
+        class="analysis-row"
+        :class="{
+          'is-correct': option === answer,
+          'is-wrong-choice': !isCorrect && option === userChoice
+        }"
+      >
+        <div class="row-word-col">
+          <span class="row-dot" aria-hidden="true"></span>
+          <span class="row-word">{{ option }}</span>
+          <span v-if="option === answer" class="row-tag correct">正解</span>
+          <span v-else-if="!isCorrect && option === userChoice" class="row-tag wrong">误选</span>
+        </div>
+        <p class="row-detail">{{ detail }}</p>
+      </div>
+    </div>
+
+    <!-- 合并后的底部 SRS 评分与切题栏 -->
+    <div class="srs-action-bar">
+      <div class="srs-hint">评估掌握度并进入下一题</div>
+      <div class="rate-buttons">
+        <button
+          type="button"
+          @click="emit('rateDifficulty', isCorrect ? 2 : 0)"
+          class="rate-btn again"
+        >
+          <span class="rate-label">重来</span>
+          <span class="rate-interval">{{ intervalHints.again }}</span>
+        </button>
+        <button
+          type="button"
+          @click="emit('rateDifficulty', 3)"
+          class="rate-btn hard"
+        >
+          <span class="rate-label">困难</span>
+          <span class="rate-interval">{{ intervalHints.hard }}</span>
+        </button>
+        <button
+          type="button"
+          @click="emit('rateDifficulty', 4)"
+          class="rate-btn good"
+        >
+          <span class="rate-label">良好</span>
+          <span class="rate-interval">{{ intervalHints.good }}</span>
+        </button>
+        <button
+          type="button"
+          @click="emit('rateDifficulty', 5)"
+          class="rate-btn easy"
+        >
+          <span class="rate-label">简单</span>
+          <span class="rate-interval">{{ intervalHints.easy }}</span>
+        </button>
+      </div>
     </div>
   </div>
 </template>
 
 <style scoped>
 .explanation-sheet {
-  background: var(--bg-card);
-  backdrop-filter: var(--glass-blur);
-  -webkit-backdrop-filter: var(--glass-blur);
-  border: 1px solid var(--glass-border);
-  border-radius: var(--radius-lg);
-  padding: 1.75rem;
-  margin-top: 1.5rem;
-  box-shadow: var(--shadow-md);
-  border-left: 5px solid var(--primary);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-color);
+  border-top: 1px solid var(--border-color);
+  border-radius: 0 0 var(--radius-lg) var(--radius-lg);
+  padding: 1.35rem 2rem 1.65rem;
+  box-shadow: var(--shadow-sm);
   display: flex;
   flex-direction: column;
-  gap: 1.5rem;
+  gap: 1.15rem;
 }
 
-.header {
+.sheet-header {
   display: flex;
   justify-content: space-between;
   align-items: center;
   flex-wrap: wrap;
-  gap: 1rem;
+  gap: 0.75rem;
 }
 
-.result-badge {
-  font-weight: 700;
-  font-family: var(--font-display);
-  font-size: 1.15rem;
-  padding: 0.5rem 1rem;
-  border-radius: var(--radius-sm);
+.status-group {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
+  gap: 0.6rem;
 }
 
-.result-badge.correct {
-  background-color: var(--success-light);
+.result-text {
+  font-size: 1rem;
+  font-weight: 700;
+  line-height: 1.35;
+}
+
+.result-text.correct {
   color: var(--success);
 }
 
-.result-badge.incorrect {
-  background-color: var(--error-light);
+.result-text.incorrect {
   color: var(--error);
 }
 
-.highlight {
-  text-decoration: underline;
-  margin-left: 0.25rem;
-}
-
-.btn-master {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  padding: 0.5rem 1rem;
-  border-radius: var(--radius-sm);
-  font-size: 0.85rem;
-  font-weight: 600;
-  border: 1px solid var(--border-color);
-  color: var(--text-muted);
-  transition: all 0.2s ease;
-}
-
-.btn-master svg {
-  width: 16px;
-  height: 16px;
-}
-
-.btn-master:hover {
-  background: var(--primary-light);
+.answer-word {
   color: var(--primary);
-  border-color: var(--primary);
-}
-
-.btn-master.mastered {
-  background: var(--primary);
-  color: var(--text-on-primary);
-  border-color: var(--primary);
-}
-
-.btn-master.mastered svg {
-  fill: currentColor;
-}
-
-.section {
-  display: flex;
-  flex-direction: column;
-  gap: 0.5rem;
-}
-
-h4 {
-  font-size: 0.85rem;
-  text-transform: uppercase;
-  color: var(--text-muted);
-  letter-spacing: 0.05em;
-  margin-bottom: 0.25rem;
-}
-
-.translation {
-  font-size: 1.05rem;
-  color: var(--text-main);
-  font-weight: 500;
-}
-
-.taxonomy-box {
-  display: flex;
-  align-items: center;
-  gap: 0.75rem;
-  padding: 0.75rem 1rem;
-  background: rgba(255, 255, 255, 0.4);
-  border-radius: var(--radius-md);
-  border: 1px solid var(--border-color);
-}
-
-[data-theme="dark"] .taxonomy-box {
-  background: rgba(30, 41, 59, 0.45);
-  border-color: var(--border-color);
-}
-
-.mech-tag {
-  font-size: 0.75rem;
+  font-family: var(--font-sans);
   font-weight: 700;
-  padding: 0.2rem 0.5rem;
-  border-radius: var(--radius-sm);
-  border: 1px solid currentColor;
+}
+
+.mech-pill {
+  font-size: 0.74rem;
+  font-weight: 600;
+  padding: 0.18rem 0.55rem;
+  border-radius: 6px;
   white-space: nowrap;
 }
 
-.mech-tag.mech-mech_collocation { color: var(--mech-collocation); border-color: var(--mech-collocation); background-color: var(--mech-collocation-bg); }
-.mech-tag.mech-mech_connotation { color: var(--mech-connotation); border-color: var(--mech-connotation); background-color: var(--mech-connotation-bg); }
-.mech-tag.mech-mech_register { color: var(--mech-register); border-color: var(--mech-register); background-color: var(--mech-register-bg); }
-.mech-tag.mech-mech_nuance { color: var(--mech-nuance); border-color: var(--mech-nuance); background-color: var(--mech-nuance-bg); }
+.mech-pill.mech-mech_collocation { color: var(--mech-collocation); background-color: var(--mech-collocation-bg); }
+.mech-pill.mech-mech_connotation { color: var(--mech-connotation); background-color: var(--mech-connotation-bg); }
+.mech-pill.mech-mech_register { color: var(--mech-register); background-color: var(--mech-register-bg); }
+.mech-pill.mech-mech_nuance { color: var(--mech-nuance); background-color: var(--mech-nuance-bg); }
 
-.taxonomy-desc {
-  font-size: 0.95rem;
-  color: var(--text-main);
-  line-height: 1.4;
-}
-
-.analysis-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-}
-
-.btn-copy {
+.header-actions {
   display: flex;
   align-items: center;
-  gap: 0.3rem;
-  padding: 0.4rem 0.75rem;
+  gap: 0.5rem;
+}
+
+.action-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.35rem 0.7rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-color);
+  background: var(--bg-surface);
+  color: var(--text-muted);
   font-size: 0.8rem;
   font-weight: 600;
-  color: var(--primary);
-  background: var(--primary-light);
-  border: 1px solid transparent;
-  border-radius: var(--radius-sm);
-  transition: all 0.2s ease;
+  transition: border-color 0.15s ease, color 0.15s ease, background-color 0.15s ease;
 }
 
-.btn-copy svg {
+.action-chip svg {
   width: 14px;
   height: 14px;
+  flex-shrink: 0;
 }
 
-.btn-copy:hover {
-  background: var(--primary);
-  color: var(--text-on-primary);
+.action-chip:hover {
   border-color: var(--primary);
+  color: var(--primary);
+  background: var(--teal-soft);
+}
+
+.action-chip.success {
+  border-color: var(--success-border);
+  background: var(--success-light);
+  color: var(--success);
+}
+
+.action-chip.mastered {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: var(--text-on-primary);
+}
+
+.action-chip.mastered svg {
+  fill: currentColor;
+}
+
+.translation-block {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  padding-bottom: 1rem;
+  border-bottom: 1px solid var(--border-color);
+}
+
+.translation-line,
+.taxonomy-note-line {
+  display: flex;
+  align-items: baseline;
+  gap: 0.6rem;
+  font-size: 0.96rem;
+  line-height: 1.6;
+  color: var(--text-main);
+}
+
+.taxonomy-note-line {
+  color: var(--text-muted);
+  font-size: 0.9rem;
+}
+
+.inline-label {
+  font-size: 0.74rem;
+  font-weight: 700;
+  color: var(--text-muted);
+  background: var(--bg-subtle);
+  padding: 0.1rem 0.45rem;
+  border-radius: 4px;
+  flex-shrink: 0;
 }
 
 .analysis-list {
   display: flex;
   flex-direction: column;
-  gap: 0.85rem;
 }
 
-.analysis-item {
+.analysis-row {
   display: flex;
-  gap: 1rem;
-  padding: 0.75rem 1rem;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--border-color);
-  background: rgba(255, 255, 255, 0.4);
+  flex-direction: column;
+  gap: 0.25rem;
+  padding: 0.7rem 0.85rem;
+  border-radius: var(--radius-sm);
+  border-bottom: 1px solid var(--border-color);
 }
 
-[data-theme="dark"] .analysis-item {
-  background: rgba(30, 41, 59, 0.4);
-  border-color: var(--border-color);
+.analysis-row:last-child {
+  border-bottom: none;
 }
 
-.analysis-item.correct-word {
-  border-color: var(--primary);
-  background-color: var(--primary-light);
+.analysis-row.is-correct {
+  background: var(--success-light);
+  border-bottom-color: transparent;
+  margin-bottom: 0.35rem;
 }
 
-.word-badge {
+.analysis-row.is-wrong-choice {
+  background: var(--error-light);
+  border-bottom-color: transparent;
+  margin-bottom: 0.35rem;
+}
+
+.row-word-col {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.row-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--text-light);
+  flex-shrink: 0;
+}
+
+.analysis-row.is-correct .row-dot {
+  background: var(--success);
+}
+
+.analysis-row.is-wrong-choice .row-dot {
+  background: var(--error);
+}
+
+.row-word {
   font-family: var(--font-sans);
   font-weight: 700;
-  color: var(--primary);
-  background: var(--primary-light);
-  padding: 0.2rem 0.6rem;
-  border-radius: var(--radius-sm);
-  height: fit-content;
-  font-size: 0.9rem;
-}
-
-.correct-word .word-badge {
-  background-color: var(--primary);
-  color: var(--text-on-primary);
-}
-
-.word-detail {
-  font-size: 0.95rem;
+  font-size: 0.98rem;
   color: var(--text-main);
-  flex: 1;
+}
+
+.analysis-row.is-correct .row-word {
+  color: var(--success);
+}
+
+.analysis-row.is-wrong-choice .row-word {
+  color: var(--error);
+}
+
+.row-tag {
+  font-size: 0.7rem;
+  font-weight: 700;
+  padding: 0.08rem 0.4rem;
+  border-radius: 4px;
+}
+
+.row-tag.correct {
+  background: var(--success);
+  color: #ffffff;
+}
+
+.row-tag.wrong {
+  background: var(--error);
+  color: #ffffff;
+}
+
+.row-detail {
+  font-size: 0.92rem;
+  line-height: 1.55;
+  color: var(--text-main);
+  padding-left: 0.9rem;
+  overflow-wrap: break-word;
+}
+
+.srs-action-bar {
+  padding-top: 1rem;
+  border-top: 1px solid var(--border-color);
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+}
+
+.srs-hint {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--text-muted);
 }
 
 .rate-buttons {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(100px, 1fr));
-  gap: 0.75rem;
-  margin-top: 0.25rem;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.65rem;
 }
 
 .rate-btn {
-  padding: 0.65rem;
-  font-size: 0.85rem;
-  font-weight: 600;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--border-color);
-  background: var(--bg-card);
-  color: var(--text-main);
-  transition: all 0.2s ease;
-}
-
-.rate-btn.easy:hover { background: var(--success-light); color: var(--success); border-color: var(--success); }
-.rate-btn.medium:hover { background: var(--info-light); color: var(--info); border-color: var(--info); }
-.rate-btn.hard:hover { background: var(--warning-light); color: var(--warning); border-color: var(--warning); }
-.rate-btn.fail:hover { background: var(--error-light); color: var(--error); border-color: var(--error); }
-
-.footer {
   display: flex;
-  justify-content: flex-end;
-  margin-top: 0.5rem;
-}
-
-.btn-next {
-  background: linear-gradient(135deg, var(--primary), var(--primary-hover));
-  color: var(--text-on-primary);
-  padding: 0.85rem 2rem;
-  border-radius: var(--radius-md);
-  font-weight: 700;
-  display: flex;
+  flex-direction: column;
   align-items: center;
-  gap: 0.5rem;
-  box-shadow: 0 4px 14px var(--primary-light);
-  transition: all 0.2s ease;
+  justify-content: center;
+  gap: 0.1rem;
+  padding: 0.65rem 0.4rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid transparent;
+  font-weight: 600;
+  transition: transform 0.12s ease, filter 0.15s ease;
 }
 
-.btn-next:hover {
-  transform: translateY(-2px);
-  box-shadow: 0 6px 20px var(--primary-light);
+.rate-btn:hover {
+  filter: brightness(0.96);
 }
 
-.btn-next svg {
-  width: 18px;
-  height: 18px;
-  transition: transform 0.2s ease;
+.rate-btn:active {
+  transform: scale(0.98);
 }
 
-.btn-next:hover svg {
-  transform: translateX(4px);
+.rate-label {
+  font-size: 0.9rem;
+  font-weight: 700;
+  line-height: 1.25;
+}
+
+.rate-interval {
+  font-size: 0.74rem;
+  opacity: 0.85;
+  line-height: 1.2;
+}
+
+.rate-btn.again {
+  background: var(--error-light);
+  color: var(--error);
+  border-color: var(--error-border);
+}
+
+.rate-btn.hard {
+  background: var(--warning-light);
+  color: var(--warning);
+  border-color: var(--warning-border);
+}
+
+.rate-btn.good {
+  background: var(--info-light);
+  color: var(--info);
+  border-color: var(--info-border);
+}
+
+.rate-btn.easy {
+  background: var(--success-light);
+  color: var(--success);
+  border-color: var(--success-border);
+}
+
+@media (max-width: 640px) {
+  .explanation-sheet {
+    padding: 1.15rem 1.15rem 1.25rem;
+    gap: 0.95rem;
+  }
+
+  .analysis-row {
+    padding: 0.6rem 0.65rem;
+  }
+
+  .row-detail {
+    font-size: 0.88rem;
+    padding-left: 0.75rem;
+  }
+
+  .rate-buttons {
+    gap: 0.45rem;
+  }
+
+  .rate-btn {
+    padding: 0.6rem 0.25rem;
+  }
+
+  .rate-label {
+    font-size: 0.84rem;
+  }
+
+  .rate-interval {
+    font-size: 0.7rem;
+  }
 }
 </style>

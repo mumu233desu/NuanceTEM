@@ -14,7 +14,7 @@ const emit = defineEmits<{
 
 // Replace ___ in question text with a styled blank element
 const formattedQuestion = computed(() => {
-  const blankHtml = `<span class="blank-indicator ${props.isAnswered ? 'answered' : ''}">${props.isAnswered ? props.question.answer : ' &nbsp; &nbsp; &nbsp; &nbsp; '}</span>`;
+  const blankHtml = `<span class="blank-indicator ${props.isAnswered ? 'answered' : ''}">${props.isAnswered ? props.question.answer : '&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;'}</span>`;
   return props.question.question.replace('___', blankHtml);
 });
 
@@ -22,21 +22,21 @@ const getOptionClass = (option: string) => {
   if (!props.isAnswered) {
     return props.userChoice === option ? 'selected' : '';
   }
-  
+
   if (option === props.question.answer) {
     return 'correct';
   }
-  
+
   if (props.userChoice === option && option !== props.question.answer) {
     return 'incorrect';
   }
-  
+
   return 'disabled';
 };
 </script>
 
 <template>
-  <div class="quiz-card glass-card">
+  <div class="quiz-card" :class="{ 'has-explanation': isAnswered }">
     <div class="card-meta">
       <span class="badge badge-primary">{{ question.level }}</span>
       <span class="group-label">辨析组：{{ question.group_name }}</span>
@@ -49,6 +49,7 @@ const getOptionClass = (option: string) => {
       <button
         v-for="(option, index) in question.options"
         :key="option"
+        type="button"
         @click="!isAnswered && emit('select', option)"
         :disabled="isAnswered"
         class="option-btn"
@@ -56,13 +57,13 @@ const getOptionClass = (option: string) => {
       >
         <span class="option-index">{{ String.fromCharCode(65 + index) }}</span>
         <span class="option-word">{{ option }}</span>
-        
+
         <!-- Icon indicating correct/incorrect state -->
-        <span class="state-icon" v-if="isAnswered">
-          <svg v-if="option === question.answer" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" class="check">
+        <span class="state-icon" v-if="isAnswered && (option === question.answer || userChoice === option)">
+          <svg v-if="option === question.answer" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.75" stroke-linecap="round" stroke-linejoin="round" class="check" aria-hidden="true">
             <polyline points="20 6 9 17 4 12"></polyline>
           </svg>
-          <svg v-else-if="userChoice === option" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" class="cross">
+          <svg v-else xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.75" stroke-linecap="round" stroke-linejoin="round" class="cross" aria-hidden="true">
             <line x1="18" y1="6" x2="6" y2="18"></line>
             <line x1="6" y1="6" x2="18" y2="18"></line>
           </svg>
@@ -76,104 +77,114 @@ const getOptionClass = (option: string) => {
 .quiz-card {
   display: flex;
   flex-direction: column;
-  gap: 2rem;
+  gap: 1.5rem;
   width: 100%;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-lg);
+  padding: 1.75rem 2rem;
+  box-shadow: var(--shadow-sm);
+}
+
+.quiz-card.has-explanation {
+  border-bottom-left-radius: 0;
+  border-bottom-right-radius: 0;
+  border-bottom: none;
+  padding-bottom: 1.5rem;
 }
 
 .card-meta {
   display: flex;
   align-items: center;
-  gap: 1rem;
+  flex-wrap: wrap;
+  gap: 0.65rem;
 }
 
 .group-label {
-  font-size: 0.85rem;
+  font-size: 0.84rem;
   color: var(--text-muted);
   font-weight: 500;
-  font-family: var(--font-display);
 }
 
 .question-text {
-  font-size: 1.35rem;
-  line-height: 1.8;
+  font-family: var(--font-serif);
+  font-size: 1.42rem;
+  line-height: 1.7;
   color: var(--text-main);
   font-weight: 500;
+  overflow-wrap: break-word;
+  word-break: break-word;
 }
 
 :deep(.blank-indicator) {
   display: inline-block;
-  min-width: 90px;
-  border-bottom: 2px solid var(--text-muted);
+  min-width: 78px;
+  border-bottom: 2px solid var(--border-strong);
   text-align: center;
-  margin: 0 0.5rem;
-  font-weight: 700;
+  margin: 0 0.35rem;
+  font-weight: 600;
   color: var(--primary);
-  transition: all 0.3s cubic-bezier(0.16, 1, 0.3, 1);
-  padding: 0 0.25rem;
+  transition: border-color 0.2s ease, color 0.2s ease;
+  padding: 0 0.2rem;
 }
 
 :deep(.blank-indicator.answered) {
   border-bottom-color: var(--primary);
   color: var(--primary);
-  transform: scale(1.05);
 }
 
 .options-grid {
   display: grid;
-  grid-template-columns: 1fr;
-  gap: 1rem;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.75rem;
 }
 
-@media (min-width: 640px) {
-  /* Side-by-side grids if there are 2 or 4 options */
+@media (max-width: 339px) {
   .options-grid {
-    grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+    grid-template-columns: 1fr;
   }
 }
 
 .option-btn {
   display: flex;
   align-items: center;
-  padding: 1rem 1.5rem;
+  padding: 0.85rem 1.1rem;
   border-radius: var(--radius-md);
   border: 1px solid var(--border-color);
-  background-color: var(--bg-card);
+  background-color: var(--bg-surface);
   text-align: left;
-  transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+  transition: border-color 0.15s ease, background-color 0.15s ease;
   position: relative;
-  overflow: hidden;
-  box-shadow: var(--shadow-sm);
+  min-width: 0;
 }
 
 .option-btn:not(:disabled):hover {
-  transform: translateY(-2px);
   border-color: var(--primary);
-  background-color: var(--bg-card-hover);
-  box-shadow: var(--shadow-md);
+  background-color: var(--teal-soft);
 }
 
 .option-btn:not(:disabled):active {
-  transform: translateY(0);
+  background-color: var(--primary-light);
 }
 
 .option-index {
   font-family: var(--font-display);
   font-weight: 700;
-  background-color: var(--primary-light);
-  color: var(--primary);
-  width: 28px;
-  height: 28px;
+  background-color: var(--bg-subtle);
+  color: var(--text-muted);
+  width: 26px;
+  height: 26px;
   border-radius: 50%;
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 0.85rem;
-  margin-right: 1rem;
+  font-size: 0.8rem;
+  margin-right: 0.75rem;
   flex-shrink: 0;
-  transition: all 0.2s ease;
+  transition: background-color 0.15s ease, color 0.15s ease;
 }
 
-.option-btn:hover .option-index {
+.option-btn:not(:disabled):hover .option-index {
   background-color: var(--primary);
   color: var(--text-on-primary);
 }
@@ -181,9 +192,12 @@ const getOptionClass = (option: string) => {
 .option-word {
   font-family: var(--font-sans);
   font-weight: 500;
-  font-size: 1.15rem;
+  font-size: 1.05rem;
   color: var(--text-main);
   flex: 1;
+  min-width: 0;
+  overflow-wrap: break-word;
+  line-height: 1.3;
 }
 
 /* Response states styling */
@@ -194,7 +208,7 @@ const getOptionClass = (option: string) => {
 
 .option-btn.selected .option-word {
   color: var(--primary);
-  font-weight: 700;
+  font-weight: 600;
 }
 
 .option-btn.selected .option-index {
@@ -203,14 +217,13 @@ const getOptionClass = (option: string) => {
 }
 
 .option-btn.correct {
-  border-color: var(--success);
+  border-color: var(--success-border);
   background-color: var(--success-light);
-  box-shadow: 0 4px 12px rgba(16, 185, 129, 0.1);
 }
 
 .option-btn.correct .option-index {
   background-color: var(--success);
-  color: var(--text-on-primary);
+  color: #ffffff;
 }
 
 .option-btn.correct .option-word {
@@ -219,13 +232,13 @@ const getOptionClass = (option: string) => {
 }
 
 .option-btn.incorrect {
-  border-color: var(--error);
+  border-color: var(--error-border);
   background-color: var(--error-light);
 }
 
 .option-btn.incorrect .option-index {
   background-color: var(--error);
-  color: white;
+  color: #ffffff;
 }
 
 .option-btn.incorrect .option-word {
@@ -234,17 +247,18 @@ const getOptionClass = (option: string) => {
 }
 
 .option-btn.disabled {
-  opacity: 0.6;
+  opacity: 0.58;
   cursor: default;
+  background-color: var(--bg-app);
 }
 
 .state-icon {
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 24px;
-  height: 24px;
-  margin-left: 0.5rem;
+  width: 18px;
+  height: 18px;
+  margin-left: 0.4rem;
   flex-shrink: 0;
 }
 
@@ -259,5 +273,46 @@ const getOptionClass = (option: string) => {
 
 .state-icon svg.cross {
   color: var(--error);
+}
+
+@media (max-width: 640px) {
+  .quiz-card {
+    padding: 1.25rem 1.15rem;
+    gap: 1.15rem;
+  }
+
+  .quiz-card.has-explanation {
+    padding-bottom: 1.15rem;
+  }
+
+  .question-text {
+    font-size: 1.22rem;
+    line-height: 1.65;
+  }
+
+  .options-grid {
+    gap: 0.55rem;
+  }
+
+  .option-btn {
+    padding: 0.7rem 0.75rem;
+  }
+
+  .option-index {
+    width: 22px;
+    height: 22px;
+    font-size: 0.72rem;
+    margin-right: 0.5rem;
+  }
+
+  .option-word {
+    font-size: 0.94rem;
+  }
+
+  .state-icon {
+    width: 15px;
+    height: 15px;
+    margin-left: 0.25rem;
+  }
 }
 </style>

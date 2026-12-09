@@ -187,9 +187,9 @@ onMounted(loadDueQuestions);
     <div class="header">
       <div class="title-row">
         <div>
-          <h2>Spaced Repetition 复习面板</h2>
+          <h2>智能复习</h2>
           <p v-if="dueQuestions.length > 0">
-            {{ currentScope === 'ALL' ? '综合题库' : currentScope + ' 专项' }} 今天共有 <span class="highlight">{{ Math.max(0, dueQuestions.length - currentIndex) }}</span> 道错题/到期题目需要复习。
+            {{ currentScope === 'ALL' ? '综合题库' : currentScope + ' 专项' }} 今日剩余 <span class="highlight">{{ Math.max(0, dueQuestions.length - currentIndex) }}</span> 道到期题目待复习。
           </p>
           <p v-else>
             {{ currentScope === 'ALL' ? '综合题库' : currentScope + ' 专项' }} 当前暂无到期复习任务。
@@ -238,16 +238,24 @@ onMounted(loadDueQuestions);
         :optionsList="currentQuestion.options"
         :taxonomyNotes="currentQuestion.taxonomy_notes"
         :mechanism="currentQuestion.mechanism"
-        @next="setCurrentQuestion"
+        :prevInterval="currentProgress?.interval"
+        :prevEase="currentProgress?.ease"
+        :prevRepetitions="currentProgress?.repetitions"
+        :isReviewMode="true"
         @toggleMaster="handleToggleMaster"
         @rateDifficulty="handleRateDifficulty"
       />
     </div>
 
     <div v-else class="empty-state glass-card">
-      <div class="icon">✨</div>
-      <h3>干得漂亮！今日复习计划已全部完成</h3>
-      <p>暂时没有更多的到期复习题目了。您可以去“词汇挑战”做一些新题目，它们会自动计入后续的复习曲线中。</p>
+      <div class="empty-icon">
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path>
+          <polyline points="22 4 12 14.01 9 11.01"></polyline>
+        </svg>
+      </div>
+      <h3>今日复习计划已全部完成</h3>
+      <p>暂时没有更多到期复习题目，可以前往“词汇挑战”学习新词条。</p>
 
       <div class="forecast-container" v-if="forecast.length > 0">
         <h4>近期复习预告</h4>
@@ -285,31 +293,27 @@ onMounted(loadDueQuestions);
 
 .level-tabs {
   display: flex;
-  background: rgba(255, 255, 255, 0.4);
-  padding: 0.25rem;
-  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  padding: 0.2rem;
+  border-radius: var(--radius-sm);
   border: 1px solid var(--border-color);
-  gap: 0.25rem;
-}
-
-[data-theme="dark"] .level-tabs {
-  background: rgba(15, 23, 42, 0.5);
+  gap: 0.2rem;
 }
 
 .level-tab-btn {
-  padding: 0.5rem 0.9rem;
-  min-height: 36px;
+  padding: 0.42rem 0.85rem;
+  min-height: 34px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  font-size: 0.8rem;
+  font-size: 0.82rem;
   font-weight: 600;
-  border-radius: var(--radius-sm);
+  border-radius: 6px;
   background: transparent;
   color: var(--text-muted);
   border: none;
   cursor: pointer;
-  transition: all 0.2s;
+  transition: background-color 0.15s ease, color 0.15s ease;
 }
 
 .level-tab-btn:hover {
@@ -320,34 +324,32 @@ onMounted(loadDueQuestions);
   background: var(--primary);
   color: var(--text-on-primary);
   font-weight: 700;
-  box-shadow: 0 2px 8px var(--primary-light);
 }
 
 .highlight {
   font-weight: 700;
-  color: var(--primary);
-  font-size: 1.15rem;
+  color: var(--warning);
+  font-size: 1.05rem;
 }
 
 .quiz-container {
   display: flex;
   flex-direction: column;
-  gap: 1rem;
 }
 
 .progress-bar-container {
   width: 100%;
   height: 6px;
-  background-color: var(--border-color);
-  border-radius: var(--radius-sm);
+  background-color: var(--bg-subtle);
+  border-radius: 999px;
   overflow: hidden;
   margin-bottom: 1rem;
 }
 
 .progress-bar {
   height: 100%;
-  background-color: var(--primary);
-  border-radius: var(--radius-sm);
+  background-color: var(--warning);
+  border-radius: 999px;
   transition: width 0.3s ease;
 }
 
@@ -361,12 +363,12 @@ onMounted(loadDueQuestions);
 }
 
 .spinner {
-  width: 40px;
-  height: 40px;
-  border: 4px solid var(--border-color);
+  width: 36px;
+  height: 36px;
+  border: 3px solid var(--border-color);
   border-top-color: var(--primary);
   border-radius: 50%;
-  animation: spin 1s linear infinite;
+  animation: spin 0.9s linear infinite;
 }
 
 @keyframes spin {
@@ -375,38 +377,50 @@ onMounted(loadDueQuestions);
 
 .empty-state {
   text-align: center;
-  padding: 4rem 2rem;
+  padding: 3.5rem 2rem;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 1rem;
+  gap: 0.85rem;
 }
 
-.empty-state .icon {
-  font-size: 4rem;
+.empty-icon {
+  width: 52px;
+  height: 52px;
+  border-radius: 14px;
+  background: var(--success-light);
+  color: var(--success);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.empty-icon svg {
+  width: 26px;
+  height: 26px;
 }
 
 .empty-state h3 {
-  font-size: 1.5rem;
-  margin-top: 0.5rem;
+  font-size: 1.35rem;
+  margin-top: 0.25rem;
 }
 
 .forecast-container {
   width: 100%;
-  margin-top: 2rem;
-  padding-top: 2rem;
-  border-top: 1px dashed var(--border-color);
+  margin-top: 1.5rem;
+  padding-top: 1.5rem;
+  border-top: 1px solid var(--border-color);
 }
 
 .forecast-container h4 {
-  font-size: 1.1rem;
-  color: var(--text-main);
-  margin-bottom: 1rem;
+  font-size: 0.95rem;
+  color: var(--text-muted);
+  margin-bottom: 0.9rem;
 }
 
 .forecast-grid {
   display: flex;
-  gap: 0.75rem;
+  gap: 0.65rem;
   justify-content: center;
   flex-wrap: wrap;
 }
@@ -415,31 +429,31 @@ onMounted(loadDueQuestions);
   display: flex;
   flex-direction: column;
   align-items: center;
-  padding: 0.75rem 1rem;
-  border-radius: var(--radius-md);
+  padding: 0.65rem 0.95rem;
+  border-radius: var(--radius-sm);
   background: var(--bg-app);
   border: 1px solid var(--border-color);
-  min-width: 80px;
+  min-width: 78px;
 }
 
 .forecast-card.has-reviews {
-  border-color: var(--primary-light);
-  background: linear-gradient(to bottom, var(--bg-app), var(--primary-light));
+  border-color: var(--amber-border);
+  background: var(--amber-soft);
 }
 
 .forecast-card .day {
-  font-size: 0.85rem;
+  font-size: 0.8rem;
   color: var(--text-muted);
-  margin-bottom: 0.25rem;
+  margin-bottom: 0.2rem;
 }
 
 .forecast-card .count {
-  font-size: 1.1rem;
+  font-size: 1rem;
   font-weight: 700;
   color: var(--text-muted);
 }
 
 .forecast-card.has-reviews .count {
-  color: var(--primary);
+  color: var(--warning);
 }
 </style>

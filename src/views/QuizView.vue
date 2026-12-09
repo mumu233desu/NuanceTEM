@@ -214,7 +214,10 @@ onMounted(loadNextQuestion);
         :optionsList="currentQuestion.options"
         :taxonomyNotes="currentQuestion.taxonomy_notes"
         :mechanism="currentQuestion.mechanism"
-        @next="loadNextQuestion"
+        :prevInterval="currentProgress?.interval"
+        :prevEase="currentProgress?.ease"
+        :prevRepetitions="currentProgress?.repetitions"
+        :isReviewMode="false"
         @toggleMaster="handleToggleMaster"
         @rateDifficulty="handleRateDifficulty"
       />
@@ -222,14 +225,23 @@ onMounted(loadNextQuestion);
 
     <div v-else class="empty-state glass-card">
       <template v-if="isCategoryEmpty">
-        <div class="icon">📂</div>
+        <div class="empty-icon neutral">
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path>
+          </svg>
+        </div>
         <h3>当前考点暂未收录题目</h3>
-        <p>该分类题库正在整理扩充中，您可以切换其他考点或学段继续挑战！</p>
+        <p>该分类题库正在整理扩充中，可以切换其他考点或学段继续练习。</p>
       </template>
       <template v-else>
-        <div class="icon">🏆</div>
-        <h3>太棒了！该分类下题目均已熟记</h3>
-        <p>您可以前往“智能复习”巩固记忆，或在“词库浏览器”中重置部分熟记词汇的进度。</p>
+        <div class="empty-icon success">
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path>
+            <polyline points="22 4 12 14.01 9 11.01"></polyline>
+          </svg>
+        </div>
+        <h3>该分类下题目均已熟记</h3>
+        <p>可以前往“智能复习”巩固记忆，或在“词库浏览”中重置部分词条进度。</p>
       </template>
     </div>
   </div>
@@ -258,30 +270,27 @@ onMounted(loadNextQuestion);
 
 .level-tabs {
   display: flex;
-  background: rgba(255, 255, 255, 0.4);
-  padding: 0.25rem;
-  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  padding: 0.2rem;
+  border-radius: var(--radius-sm);
   border: 1px solid var(--border-color);
-  gap: 0.25rem;
-}
-[data-theme="dark"] .level-tabs {
-  background: rgba(15, 23, 42, 0.5);
+  gap: 0.2rem;
 }
 
 .level-tab-btn {
-  padding: 0.5rem 0.9rem;
-  min-height: 36px;
+  padding: 0.42rem 0.85rem;
+  min-height: 34px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  font-size: 0.8rem;
+  font-size: 0.82rem;
   font-weight: 600;
-  border-radius: var(--radius-sm);
+  border-radius: 6px;
   background: transparent;
   color: var(--text-muted);
   border: none;
   cursor: pointer;
-  transition: all 0.2s;
+  transition: background-color 0.15s ease, color 0.15s ease;
 }
 .level-tab-btn:hover {
   color: var(--text-main);
@@ -290,14 +299,13 @@ onMounted(loadNextQuestion);
   background: var(--primary);
   color: var(--text-on-primary);
   font-weight: 700;
-  box-shadow: 0 2px 8px var(--primary-light);
 }
 
 .mech-tabs-bar {
   display: flex;
   align-items: center;
-  gap: 0.75rem;
-  margin-top: 0.85rem;
+  gap: 0.65rem;
+  margin-top: 0.8rem;
   flex-wrap: wrap;
 }
 
@@ -309,36 +317,32 @@ onMounted(loadNextQuestion);
 
 .mech-tabs {
   display: flex;
-  background: rgba(255, 255, 255, 0.4);
+  background: var(--bg-surface);
   padding: 0.2rem;
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-sm);
   border: 1px solid var(--border-color);
-  gap: 0.25rem;
+  gap: 0.2rem;
   flex-wrap: wrap;
-}
-[data-theme="dark"] .mech-tabs {
-  background: rgba(15, 23, 42, 0.5);
 }
 
 .mech-tab-btn {
-  padding: 0.35rem 0.75rem;
+  padding: 0.32rem 0.72rem;
   font-size: 0.78rem;
   font-weight: 600;
-  border-radius: var(--radius-sm);
+  border-radius: 6px;
   background: transparent;
   color: var(--text-muted);
   border: none;
   cursor: pointer;
-  transition: all 0.2s;
+  transition: background-color 0.15s ease, color 0.15s ease;
 }
 .mech-tab-btn:hover {
   color: var(--text-main);
 }
 .mech-tab-btn.active {
-  background: var(--primary);
-  color: var(--text-on-primary);
+  background: var(--primary-light);
+  color: var(--primary);
   font-weight: 700;
-  box-shadow: 0 2px 8px var(--primary-light);
 }
 
 .quiz-container {
@@ -348,19 +352,39 @@ onMounted(loadNextQuestion);
 
 .empty-state {
   text-align: center;
-  padding: 4rem 2rem;
+  padding: 3.5rem 2rem;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 1rem;
+  gap: 0.85rem;
 }
 
-.empty-state .icon {
-  font-size: 4rem;
+.empty-icon {
+  width: 52px;
+  height: 52px;
+  border-radius: 14px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.empty-icon svg {
+  width: 26px;
+  height: 26px;
+}
+
+.empty-icon.neutral {
+  background: var(--bg-subtle);
+  color: var(--text-muted);
+}
+
+.empty-icon.success {
+  background: var(--success-light);
+  color: var(--success);
 }
 
 .empty-state h3 {
-  font-size: 1.5rem;
-  margin-top: 0.5rem;
+  font-size: 1.3rem;
+  margin-top: 0.25rem;
 }
 </style>
