@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, computed } from 'vue';
-import { TAXONOMY_MECHANISMS, calculateSM2 } from '../db';
+import { TAXONOMY_MECHANISMS, previewFSRS, type Progress } from '../db';
 
 const copySuccess = ref(false);
 
@@ -16,15 +16,13 @@ const props = withDefaults(defineProps<{
   optionsList: string[];
   taxonomyNotes?: string;
   mechanism?: string;
-  prevInterval?: number;
-  prevEase?: number;
-  prevRepetitions?: number;
+  progress?: Progress | null;
   isReviewMode?: boolean;
+  isPracticeMode?: boolean;
 }>(), {
-  prevInterval: 0,
-  prevEase: 2.5,
-  prevRepetitions: 0,
+  progress: null,
   isReviewMode: false,
+  isPracticeMode: false,
 });
 
 const emit = defineEmits<{
@@ -45,14 +43,20 @@ const orderedAnalysis = computed(() => {
 });
 
 const intervalHints = computed(() => {
-  const hard = calculateSM2(3, props.prevInterval, props.prevEase, props.prevRepetitions).interval;
-  const good = calculateSM2(4, props.prevInterval, props.prevEase, props.prevRepetitions).interval;
-  const easy = calculateSM2(5, props.prevInterval, props.prevEase, props.prevRepetitions).interval;
+  if (props.isPracticeMode) {
+    return {
+      again: '仅记录',
+      hard: '仅记录',
+      good: '仅记录',
+      easy: '仅记录',
+    };
+  }
+  const hints = previewFSRS(props.progress);
   return {
-    again: props.isReviewMode ? '本轮重练' : '1天',
-    hard: `${hard}天`,
-    good: `${good}天`,
-    easy: `${easy}天`,
+    again: props.isReviewMode ? '本轮重练' : hints.again,
+    hard: hints.hard,
+    good: hints.good,
+    easy: hints.easy,
   };
 });
 
@@ -163,7 +167,9 @@ ${props.questionText}
 
     <!-- 合并后的底部 SRS 评分与切题栏 -->
     <div class="srs-action-bar">
-      <div class="srs-hint">评估掌握度并进入下一题</div>
+      <div class="srs-hint">
+        {{ isPracticeMode ? '自由刷题模式（不改变 FSRS 记忆排程）' : '评估掌握度并进入下一题（FSRS 动态排程）' }}
+      </div>
       <div class="rate-buttons">
         <button
           type="button"

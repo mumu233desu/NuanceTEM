@@ -1,4 +1,5 @@
 import Dexie, { type Table } from 'dexie';
+import { fsrs, createEmptyCard, Rating, State, type Card, type Grade } from 'ts-fsrs';
 
 export interface Question {
   id: string;
@@ -33,15 +34,23 @@ export const TAXONOMY_MECHANISMS = {
   MECH_NUANCE: { code: 'MECH_NUANCE', label: '词义与侧重', color: '#047857' },
 } as const;
 
+export type StudyMode = 'new' | 'review' | 'practice';
+
 export interface Progress {
   questionId: string;
   status: 'new' | 'learning' | 'mastered';
-  interval: number; // in days
-  ease: number; // SM-2 ease factor, defaults to 2.5
-  repetitions: number; // consecutive correct answers
+  interval: number; // scheduled_days
+  ease: number; // legacy SM-2 ease factor (kept for display/backward compat)
+  repetitions: number; // reps
   nextReview: number; // timestamp in ms
   lastAnswered: number; // timestamp in ms
   updatedAt?: number; // timestamp in ms (for two-way sync)
+  // FSRS 核心状态字段
+  stability?: number;
+  difficulty?: number;
+  lapses?: number;
+  fsrsState?: number; // 0=New, 1=Learning, 2=Review, 3=Relearning
+  learningSteps?: number;
 }
 
 export interface StudyLog {
@@ -51,6 +60,7 @@ export interface StudyLog {
   userChoice: string;
   isCorrect: boolean;
   quality: number; // 0-5
+  mode?: StudyMode;
 }
 
 class NuanceTEMDatabase extends Dexie {
@@ -75,10 +85,119 @@ class NuanceTEMDatabase extends Dexie {
       progress: 'questionId, status, nextReview',
       logs: '++id, timestamp, questionId',
     });
+    this.version(4).stores({
+      questions: 'id, group_id, target_word, level, field, mechanism',
+      progress: 'questionId, status, nextReview',
+      logs: '++id, timestamp, questionId, mode',
+    });
   }
 }
 
 export const db = new NuanceTEMDatabase();
+
+// FSRS 调度器实例：目标留存率 0.9，启用轻微随机扰动防止同天扎堆
+const fsrsScheduler = fsrs({
+  request_retention: 0.9,
+  maximum_interval: 365,
+  enable_fuzz: true,
+  enable_short_term: true,
+});
+
+// 自动熟记晋升阈值（天）
+export const AUTO_MASTER_INTERVAL_DAYS = 60;
+
+// 换日线：凌晨 04:00 作为新学习日的起点
+const STUDY_DAY_ROLLOVER_HOUR = 4;
+
+export function getStudyDayStart(nowMs = Date.now()): number {
+  const d = new Date(nowMs);
+  if (d.getHours() < STUDY_DAY_ROLLOVER_HOUR) {
+    d.setDate(d.getDate() - 1);
+  }
+  d.setHours(STUDY_DAY_ROLLOVER_HOUR, 0, 0, 0);
+  return d.getTime();
+}
+
+export function getTodayReviewCutoff(nowMs = Date.now()): number {
+  const start = new Date(getStudyDayStart(nowMs));
+  start.setDate(start.getDate() + 1);
+  return start.getTime() - 1;
+}
+
+function alignDueToStudyDay(dueDate: Date, nowDate: Date, scheduledDays: number): number {
+  if (scheduledDays < 1) {
+    return dueDate.getTime();
+  }
+  // 将跨天排程对齐到目标日历天的凌晨 04:00，避免晚间刷题导致次日白天不到期
+  const aligned = new Date(dueDate.getTime());
+  const nowDayStart = new Date(getStudyDayStart(nowDate.getTime()));
+  const minDue = new Date(nowDayStart.getTime());
+  minDue.setDate(minDue.getDate() + Math.max(1, Math.round(scheduledDays)));
+  if (aligned.getTime() < minDue.getTime()) {
+    return minDue.getTime();
+  }
+  aligned.setHours(STUDY_DAY_ROLLOVER_HOUR, 0, 0, 0);
+  return aligned.getTime();
+}
+
+export interface DailyLimits {
+  dailyNewLimit: number;
+  dailyReviewLimit: number; // 0 表示不限
+}
+
+export function getDailyLimits(): DailyLimits {
+  const legacyTarget = Number(localStorage.getItem('dailyTarget'));
+  const rawNew = localStorage.getItem('dailyNewLimit');
+  const rawReview = localStorage.getItem('dailyReviewLimit');
+
+  const dailyNewLimit = rawNew !== null
+    ? Math.max(1, Number(rawNew) || 20)
+    : (legacyTarget > 0 ? legacyTarget : 20);
+
+  const dailyReviewLimit = rawReview !== null
+    ? Math.max(0, Number(rawReview) || 0)
+    : 50;
+
+  return { dailyNewLimit, dailyReviewLimit };
+}
+
+export function setDailyLimits(limits: Partial<DailyLimits>) {
+  if (limits.dailyNewLimit !== undefined) {
+    const val = Math.min(200, Math.max(1, Math.round(limits.dailyNewLimit)));
+    localStorage.setItem('dailyNewLimit', String(val));
+    localStorage.setItem('dailyTarget', String(val));
+  }
+  if (limits.dailyReviewLimit !== undefined) {
+    const val = Math.min(500, Math.max(0, Math.round(limits.dailyReviewLimit)));
+    localStorage.setItem('dailyReviewLimit', String(val));
+  }
+}
+
+export async function getTodayStudyStats(levelIds?: Set<string> | null): Promise<{
+  newCountToday: number;
+  reviewCountToday: number;
+  practiceCountToday: number;
+}> {
+  const startOfStudyDay = getStudyDayStart();
+  const logs = await db.logs.where('timestamp').aboveOrEqual(startOfStudyDay).toArray();
+
+  let newCountToday = 0;
+  let reviewCountToday = 0;
+  let practiceCountToday = 0;
+
+  for (const log of logs) {
+    if (levelIds && !levelIds.has(log.questionId)) continue;
+    if (log.mode === 'review') {
+      reviewCountToday++;
+    } else if (log.mode === 'practice') {
+      practiceCountToday++;
+    } else {
+      newCountToday++;
+    }
+  }
+
+  return { newCountToday, reviewCountToday, practiceCountToday };
+}
 
 export function createDefaultProgress(questionId: string): Progress {
   return {
@@ -90,12 +209,100 @@ export function createDefaultProgress(questionId: string): Progress {
     nextReview: 0,
     lastAnswered: 0,
     updatedAt: Date.now(),
+    stability: 0,
+    difficulty: 0,
+    lapses: 0,
+    fsrsState: State.New,
+    learningSteps: 0,
   };
 }
 
-// SM-2 Spaced Repetition Algorithm
+// 将本地 Progress（包含历史 SM-2 记录）无损转换为 ts-fsrs Card
+function toFSRSCard(progress: Progress | null | undefined, nowDate: Date): Card {
+  if (!progress || progress.status === 'new') {
+    return createEmptyCard(nowDate);
+  }
+
+  // 已有 FSRS 状态字段
+  if (typeof progress.stability === 'number' && progress.stability > 0) {
+    return {
+      due: progress.nextReview > 0 ? new Date(progress.nextReview) : nowDate,
+      stability: progress.stability,
+      difficulty: progress.difficulty && progress.difficulty > 0 ? progress.difficulty : 5,
+      scheduled_days: progress.interval || 0,
+      learning_steps: progress.learningSteps || 0,
+      reps: progress.repetitions || 0,
+      lapses: progress.lapses || 0,
+      state: (progress.fsrsState as State) ?? State.Review,
+      last_review: progress.lastAnswered > 0 ? new Date(progress.lastAnswered) : undefined,
+    };
+  }
+
+  // 老 SM-2 数据平滑迁移映射
+  const estimatedStability = Math.max(1, progress.interval || 1);
+  const estimatedDifficulty = Math.min(10, Math.max(1, 11 - (progress.ease || 2.5) * 2));
+  return {
+    due: progress.nextReview > 0 ? new Date(progress.nextReview) : nowDate,
+    stability: estimatedStability,
+    difficulty: estimatedDifficulty,
+    scheduled_days: Math.max(1, progress.interval || 1),
+    learning_steps: 0,
+    reps: Math.max(1, progress.repetitions || 1),
+    lapses: 0,
+    state: State.Review,
+    last_review: progress.lastAnswered > 0 ? new Date(progress.lastAnswered) : nowDate,
+  };
+}
+
+function qualityToFSRSGrade(quality: number): Grade {
+  if (quality <= 2) return Rating.Again;
+  if (quality === 3) return Rating.Hard;
+  if (quality === 4) return Rating.Good;
+  return Rating.Easy;
+}
+
+export function formatIntervalLabel(scheduledDays: number, dueDate: Date, nowDate: Date): string {
+  const diffMs = Math.max(0, dueDate.getTime() - nowDate.getTime());
+  const diffMins = Math.round(diffMs / 60000);
+
+  if (scheduledDays < 1) {
+    if (diffMins < 60) {
+      return `${Math.max(1, diffMins)}分钟`;
+    }
+    const hours = Math.round(diffMins / 60);
+    return `${hours}小时`;
+  }
+
+  const days = Math.max(1, Math.round(scheduledDays));
+  if (days < 30) {
+    return `${days}天`;
+  }
+  const months = Math.round((days / 30) * 10) / 10;
+  return `${months}个月`;
+}
+
+export interface FSRSPreviewLabels {
+  again: string;
+  hard: string;
+  good: string;
+  easy: string;
+}
+
+export function previewFSRS(progress: Progress | null | undefined, nowDate = new Date()): FSRSPreviewLabels {
+  const card = toFSRSCard(progress, nowDate);
+  const preview = fsrsScheduler.repeat(card, nowDate);
+
+  return {
+    again: formatIntervalLabel(preview[Rating.Again].card.scheduled_days, preview[Rating.Again].card.due, nowDate),
+    hard: formatIntervalLabel(preview[Rating.Hard].card.scheduled_days, preview[Rating.Hard].card.due, nowDate),
+    good: formatIntervalLabel(preview[Rating.Good].card.scheduled_days, preview[Rating.Good].card.due, nowDate),
+    easy: formatIntervalLabel(preview[Rating.Easy].card.scheduled_days, preview[Rating.Easy].card.due, nowDate),
+  };
+}
+
+// 保留 SM-2 导出以兼容旧有单测
 export function calculateSM2(
-  quality: number, // 0 to 5
+  quality: number,
   prevInterval: number,
   prevEase: number,
   prevRepetitions: number
@@ -105,14 +312,11 @@ export function calculateSM2(
   let repetitions = prevRepetitions;
 
   if (quality >= 3) {
-    // Correct response
     if (repetitions === 0) {
-      // First review interval depends on quality
       if (quality === 5) interval = 4;
       else if (quality === 4) interval = 2;
       else interval = 1;
     } else if (repetitions === 1) {
-      // Second review interval depends on quality
       if (quality === 5) interval = 8;
       else if (quality === 4) interval = 6;
       else interval = 3;
@@ -121,16 +325,12 @@ export function calculateSM2(
     }
     repetitions++;
   } else {
-    // Incorrect response
     repetitions = 0;
-    interval = 1; // reset to 1 day
+    interval = 1;
   }
 
-  // Adjust Ease factor
   ease = prevEase + (0.1 - (5 - quality) * (0.08 + (5 - quality) * 0.02));
-  if (ease < 1.3) {
-    ease = 1.3;
-  }
+  if (ease < 1.3) ease = 1.3;
 
   return { interval, ease, repetitions };
 }
@@ -140,54 +340,67 @@ export async function recordAttempt(
   questionId: string,
   userChoice: string,
   isCorrect: boolean,
-  quality: number // 0-5
+  quality: number, // 0-5
+  mode: StudyMode = 'new'
 ) {
   const timestamp = Date.now();
-  
-  // 1. Log the attempt
+  const nowDate = new Date(timestamp);
+
+  // 1. 记录流水日志（包含学习模式）
   await db.logs.add({
     timestamp,
     questionId,
     userChoice,
     isCorrect,
     quality,
+    mode,
   });
 
-  // 2. Fetch existing progress
+  // 自由刷题模式不修改 FSRS 记忆排程
+  if (mode === 'practice') {
+    return;
+  }
+
+  // 2. 获取现有进度
   let progress = await db.progress.get(questionId);
   if (!progress) {
     progress = createDefaultProgress(questionId);
   }
 
-  // 3. Compute SM-2 variables
-  const { interval, ease, repetitions } = calculateSM2(
-    quality,
-    progress.interval,
-    progress.ease,
-    progress.repetitions
-  );
+  // 3. 执行 FSRS 排程计算
+  const grade = qualityToFSRSGrade(quality);
+  const currentCard = toFSRSCard(progress, nowDate);
+  const result = fsrsScheduler.next(currentCard, nowDate, grade);
+  const nextCard = result.card;
 
-  // 4. Update status
-  let status = progress.status;
+  const scheduledDays = Math.max(0, Math.round(nextCard.scheduled_days));
+  let status: Progress['status'] = progress.status;
   if (status !== 'mastered') {
-    if (status === 'new' && isCorrect) {
+    if (grade >= Rating.Good && scheduledDays >= AUTO_MASTER_INTERVAL_DAYS) {
+      status = 'mastered';
+    } else {
       status = 'learning';
-    } else if (!isCorrect) {
-      status = 'learning'; // Demoted back to learning
     }
   }
 
-  const nextReview = timestamp + interval * 24 * 60 * 60 * 1000;
+  const nextReview = status === 'mastered'
+    ? timestamp + 365 * 24 * 60 * 60 * 1000
+    : alignDueToStudyDay(nextCard.due, nowDate, nextCard.scheduled_days);
 
   await db.progress.put({
     questionId,
     status,
-    interval,
-    ease,
-    repetitions,
+    interval: scheduledDays,
+    ease: progress.ease || 2.5,
+    repetitions: nextCard.reps,
     nextReview,
     lastAnswered: timestamp,
     updatedAt: timestamp,
+    stability: nextCard.stability,
+    difficulty: nextCard.difficulty,
+    lapses: nextCard.lapses,
+    fsrsState: nextCard.state,
+    learningSteps: nextCard.learning_steps,
   });
 }
 
@@ -199,9 +412,8 @@ export async function toggleMastered(questionId: string, isMastered: boolean) {
   }
 
   progress.status = isMastered ? 'mastered' : 'learning';
-  // If mastered, push next review far into future, or just rely on status filter
   progress.nextReview = isMastered ? Date.now() + 365 * 24 * 60 * 60 * 1000 : Date.now();
   progress.updatedAt = Date.now();
-  
+
   await db.progress.put(progress);
 }

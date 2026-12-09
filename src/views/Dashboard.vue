@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, watch } from 'vue';
-import { db } from '../db';
+import { db, getDailyLimits, getTodayStudyStats, getTodayReviewCutoff } from '../db';
 import { useScope, type LevelScope } from '../composables/useScope';
 
 const emit = defineEmits<{
@@ -14,21 +14,38 @@ const masteredCount = ref(0);
 const learningCount = ref(0);
 const newCount = ref(0);
 const dueCount = ref(0);
-const completedToday = ref(0);
-const dailyTarget = ref(Number(localStorage.getItem('dailyTarget')) || 20);
 
-const todayPercent = computed(() =>
-  Math.min(100, Math.round((completedToday.value / Math.max(1, dailyTarget.value)) * 100))
+const newToday = ref(0);
+const reviewToday = ref(0);
+const dailyNewLimit = ref(20);
+const dailyReviewLimit = ref(50);
+
+const newPercent = computed(() =>
+  Math.min(100, Math.round((newToday.value / Math.max(1, dailyNewLimit.value)) * 100))
 );
+
+const reviewGoalToday = computed(() => {
+  if (dailyReviewLimit.value > 0) {
+    return dailyReviewLimit.value;
+  }
+  return Math.max(1, reviewToday.value + dueCount.value);
+});
+
+const reviewPercent = computed(() => {
+  if (dueCount.value === 0 && reviewToday.value === 0) return 0;
+  return Math.min(100, Math.round((reviewToday.value / reviewGoalToday.value) * 100));
+});
 
 const masteredPercent = computed(() =>
   totalQuestions.value > 0 ? Math.round((masteredCount.value / totalQuestions.value) * 1000) / 10 : 0
 );
 
 const loadStats = async () => {
-  dailyTarget.value = Number(localStorage.getItem('dailyTarget')) || 20;
-  const now = Date.now();
-  const startOfToday = new Date().setHours(0, 0, 0, 0);
+  const limits = getDailyLimits();
+  dailyNewLimit.value = limits.dailyNewLimit;
+  dailyReviewLimit.value = limits.dailyReviewLimit;
+
+  const reviewCutoff = getTodayReviewCutoff();
 
   let levelQuestionIds: Set<string> | null = null;
   if (currentScope.value === 'ALL') {
@@ -45,35 +62,30 @@ const loadStats = async () => {
   let due = 0;
 
   const allProgress = await db.progress.toArray();
+  const seenIds = new Set<string>();
   for (const p of allProgress) {
     if (levelQuestionIds && !levelQuestionIds.has(p.questionId)) continue;
+    seenIds.add(p.questionId);
     if (p.status === 'mastered') {
       mastered++;
     } else if (p.status === 'learning') {
       learning++;
-      if (p.nextReview <= now) due++;
+      if (p.nextReview <= reviewCutoff) due++;
     } else {
       fresh++;
     }
   }
 
+  // 尚未初始化 progress 的题目也视为未学新题
+  const untrackedNew = Math.max(0, totalQuestions.value - seenIds.size);
   masteredCount.value = mastered;
   learningCount.value = learning;
-  newCount.value = fresh;
+  newCount.value = fresh + untrackedNew;
   dueCount.value = due;
 
-  if (levelQuestionIds) {
-    completedToday.value = await db.logs
-      .where('timestamp')
-      .aboveOrEqual(startOfToday)
-      .filter(l => levelQuestionIds!.has(l.questionId))
-      .count();
-  } else {
-    completedToday.value = await db.logs
-      .where('timestamp')
-      .aboveOrEqual(startOfToday)
-      .count();
-  }
+  const todayStats = await getTodayStudyStats(levelQuestionIds);
+  newToday.value = todayStats.newCountToday;
+  reviewToday.value = todayStats.reviewCountToday;
 };
 
 watch(currentScope, () => {
@@ -90,7 +102,7 @@ onMounted(loadStats);
       <div class="dash-title-group">
         <h1>学习概览</h1>
         <p class="dash-subtitle">
-          {{ currentScope === 'ALL' ? '专四 & 专八综合题库' : currentScope + ' 专项词库' }} · 精准近义词辨析
+          {{ currentScope === 'ALL' ? '专四 & 专八综合题库' : currentScope + ' 专项词库' }} · FSRS 记忆曲线调度
         </p>
       </div>
       <div class="level-tabs" role="tablist" aria-label="学段切换">
@@ -107,30 +119,37 @@ onMounted(loadStats);
       </div>
     </div>
 
-    <!-- Daily Progress Bar Card -->
+    <!-- Dual Daily Progress Bars (New vs Review) -->
     <div class="progress-panel">
-      <div class="progress-row">
-        <div class="progress-label-group">
-          <span class="progress-dot teal" aria-hidden="true"></span>
-          <span class="progress-title">今日打卡进度</span>
+      <div class="progress-group">
+        <div class="progress-row">
+          <div class="progress-label-group">
+            <span class="progress-dot teal" aria-hidden="true"></span>
+            <span class="progress-title">今日新学</span>
+          </div>
+          <div class="progress-meta">
+            <strong>{{ newToday }}</strong> / {{ dailyNewLimit }} 题
+            <span class="progress-pct">({{ newPercent }}%)</span>
+          </div>
         </div>
-        <div class="progress-meta">
-          <strong>{{ completedToday }}</strong> / {{ dailyTarget }} 题
-          <span class="progress-pct">({{ todayPercent }}%)</span>
+        <div class="progress-track">
+          <div class="progress-fill teal" :style="{ width: `${newPercent}%` }"></div>
         </div>
-      </div>
-      <div class="progress-track">
-        <div class="progress-fill teal" :style="{ width: `${todayPercent}%` }"></div>
       </div>
 
-      <div class="progress-row secondary">
-        <div class="progress-label-group">
-          <span class="progress-dot amber" aria-hidden="true"></span>
-          <span class="progress-title">今日待复习</span>
+      <div class="progress-group secondary">
+        <div class="progress-row">
+          <div class="progress-label-group">
+            <span class="progress-dot amber" aria-hidden="true"></span>
+            <span class="progress-title">今日复习</span>
+          </div>
+          <div class="progress-meta">
+            <strong class="amber-text">{{ reviewToday }}</strong> / {{ dailyReviewLimit > 0 ? dailyReviewLimit + ' 题' : (reviewToday + dueCount) + ' 题' }}
+            <span class="progress-pct">· 尚有 {{ dueCount }} 题到期 · 已熟记 {{ masteredPercent }}%</span>
+          </div>
         </div>
-        <div class="progress-meta">
-          <strong class="amber-text">{{ dueCount }}</strong> 题到期
-          <span class="progress-pct">· 词库已熟记 {{ masteredPercent }}%</span>
+        <div class="progress-track">
+          <div class="progress-fill amber" :style="{ width: `${reviewPercent}%` }"></div>
         </div>
       </div>
     </div>
@@ -276,17 +295,23 @@ onMounted(loadStats);
   gap: 0.75rem;
 }
 
+.progress-group {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+}
+
+.progress-group.secondary {
+  padding-top: 0.85rem;
+  border-top: 1px solid var(--border-color);
+}
+
 .progress-row {
   display: flex;
   justify-content: space-between;
   align-items: center;
   gap: 0.75rem;
   flex-wrap: wrap;
-}
-
-.progress-row.secondary {
-  padding-top: 0.65rem;
-  border-top: 1px solid var(--border-color);
 }
 
 .progress-label-group {
@@ -332,7 +357,7 @@ onMounted(loadStats);
 
 .progress-pct {
   color: var(--text-muted);
-  margin-left: 0.25rem;
+  margin-left: 0.2rem;
 }
 
 .progress-track {
@@ -351,6 +376,10 @@ onMounted(loadStats);
 
 .progress-fill.teal {
   background: var(--primary);
+}
+
+.progress-fill.amber {
+  background: var(--warning);
 }
 
 /* Action Cards */

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, watch, onMounted } from 'vue';
-import { db, createDefaultProgress } from '../db';
+import { db, createDefaultProgress, getDailyLimits, setDailyLimits } from '../db';
 import { getQuestionBankStats, forceReloadQuestions } from '../db/loader';
 import { useAuth } from '../composables/useAuth';
 import { useSync } from '../composables/useSync';
@@ -82,15 +82,22 @@ const importStatus = ref('');
 const importMessage = ref('');
 const isImporting = ref(false);
 
-const dailyTarget = ref(Number(localStorage.getItem('dailyTarget')) || 20);
+const initialLimits = getDailyLimits();
+const dailyNewLimit = ref(initialLimits.dailyNewLimit);
+const dailyReviewLimit = ref(initialLimits.dailyReviewLimit);
 
 const { themePreference: currentTheme, setTheme } = useTheme();
 
-// Watch for changes and save to localStorage
-watch(dailyTarget, (newVal) => {
-  if (newVal < 1) dailyTarget.value = 1;
-  if (newVal > 1000) dailyTarget.value = 1000;
-  localStorage.setItem('dailyTarget', dailyTarget.value.toString());
+watch(dailyNewLimit, (newVal) => {
+  const clamped = Math.min(200, Math.max(1, Number(newVal) || 20));
+  if (clamped !== newVal) dailyNewLimit.value = clamped;
+  setDailyLimits({ dailyNewLimit: clamped });
+});
+
+watch(dailyReviewLimit, (newVal) => {
+  const clamped = Math.min(500, Math.max(0, Number(newVal) || 0));
+  if (clamped !== newVal) dailyReviewLimit.value = clamped;
+  setDailyLimits({ dailyReviewLimit: clamped });
 });
 
 const handleExport = async () => {
@@ -99,13 +106,14 @@ const handleExport = async () => {
     const logsList = await db.logs.toArray();
 
     const backupData = {
-      version: 2, // Bumped version to support settings
+      version: 3,
       appName: 'NuanceTEM',
       timestamp: Date.now(),
       progress: progressList,
       logs: logsList,
       settings: {
-        dailyTarget: dailyTarget.value
+        dailyNewLimit: dailyNewLimit.value,
+        dailyReviewLimit: dailyReviewLimit.value,
       }
     };
 
@@ -172,8 +180,15 @@ const handleImport = async (event: Event) => {
       }
 
       // Restore settings if present
-      if (backupData.settings && backupData.settings.dailyTarget) {
-        dailyTarget.value = backupData.settings.dailyTarget;
+      if (backupData.settings) {
+        if (backupData.settings.dailyNewLimit) {
+          dailyNewLimit.value = backupData.settings.dailyNewLimit;
+        } else if (backupData.settings.dailyTarget) {
+          dailyNewLimit.value = backupData.settings.dailyTarget;
+        }
+        if (backupData.settings.dailyReviewLimit !== undefined) {
+          dailyReviewLimit.value = backupData.settings.dailyReviewLimit;
+        }
       }
 
       importStatus.value = 'success';
@@ -282,13 +297,22 @@ const handleResetAll = async () => {
 
       <!-- Learning Preferences -->
       <div class="settings-card glass-card">
-        <h3>学习目标</h3>
-        <p class="description">设定您每天计划完成的新题目和复习题目总数。</p>
-        
-        <div class="setting-item">
-          <label for="daily-target">每日打卡目标 (题)</label>
-          <div class="input-group">
-            <input id="daily-target" type="number" v-model.number="dailyTarget" min="1" max="1000" class="num-input" />
+        <h3>每日学习与复习限额</h3>
+        <p class="description">分别设定每日新词学习上限与智能复习上限，避免单日复习量堆积。</p>
+
+        <div class="limits-grid">
+          <div class="setting-item">
+            <label for="daily-new-limit">每日新学上限 (题)</label>
+            <div class="input-group">
+              <input id="daily-new-limit" type="number" v-model.number="dailyNewLimit" min="1" max="200" class="num-input" />
+            </div>
+          </div>
+
+          <div class="setting-item">
+            <label for="daily-review-limit">每日复习上限 (0 为不限)</label>
+            <div class="input-group">
+              <input id="daily-review-limit" type="number" v-model.number="dailyReviewLimit" min="0" max="500" class="num-input" />
+            </div>
           </div>
         </div>
       </div>
@@ -470,12 +494,19 @@ const handleResetAll = async () => {
   font-size: 1.25rem;
 }
 
+.limits-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 1rem;
+  width: 100%;
+}
+
 .setting-item {
   display: flex;
   flex-direction: column;
   gap: 0.5rem;
   width: 100%;
-  margin-top: 0.5rem;
+  margin-top: 0.25rem;
 }
 
 .setting-item label {

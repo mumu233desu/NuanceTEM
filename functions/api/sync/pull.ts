@@ -17,9 +17,11 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
       return Response.json({ error: '凭证无效或已过期' }, { status: 401 });
     }
 
-    // 拉取用户的所有进度记录
+    // 拉取用户的所有进度记录（含 FSRS 字段）
     const { results } = await context.env.DB.prepare(
-      `SELECT question_id as questionId, status, interval, ease, repetitions, next_review as nextReview, last_answered as lastAnswered, updated_at as updatedAt 
+      `SELECT question_id as questionId, status, interval, ease, repetitions,
+              next_review as nextReview, last_answered as lastAnswered, updated_at as updatedAt,
+              stability, difficulty, lapses, fsrs_state as fsrsState, learning_steps as learningSteps
        FROM user_progress 
        WHERE user_id = ?`
     ).bind(payload.userId).all();

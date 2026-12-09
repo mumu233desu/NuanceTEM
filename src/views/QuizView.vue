@@ -1,6 +1,16 @@
 <script setup lang="ts">
-import { ref, onMounted, watch } from 'vue';
-import { db, type Question, type Progress, recordAttempt, toggleMastered, createDefaultProgress, TAXONOMY_MECHANISMS } from '../db';
+import { ref, computed, onMounted, watch } from 'vue';
+import {
+  db,
+  type Question,
+  type Progress,
+  recordAttempt,
+  toggleMastered,
+  createDefaultProgress,
+  getDailyLimits,
+  getTodayStudyStats,
+  TAXONOMY_MECHANISMS,
+} from '../db';
 import { useScope, type LevelScope } from '../composables/useScope';
 import QuizCard from '../components/QuizCard.vue';
 import ExplanationSheet from '../components/ExplanationSheet.vue';
@@ -16,15 +26,33 @@ const showExplanation = ref(false);
 
 const recentQuestionIds = ref<string[]>([]);
 const currentMechFilter = ref<string>(localStorage.getItem('nuancetem_quiz_mech') || 'ALL');
+const isPracticeMode = ref<boolean>(localStorage.getItem('nuancetem_practice_mode') === '1');
 
 const isCategoryEmpty = ref(false);
+const isDailyLimitReached = ref(false);
+
+const newToday = ref(0);
+const dailyNewLimit = ref(20);
+const extraNewBonus = ref(0);
+
+const effectiveNewLimit = computed(() => dailyNewLimit.value + extraNewBonus.value);
+const newProgressPercent = computed(() =>
+  Math.min(100, Math.round((newToday.value / Math.max(1, effectiveNewLimit.value)) * 100))
+);
+
+const togglePracticeMode = () => {
+  isPracticeMode.value = !isPracticeMode.value;
+  localStorage.setItem('nuancetem_practice_mode', isPracticeMode.value ? '1' : '0');
+  recentQuestionIds.value = [];
+  loadNextQuestion();
+};
 
 const changeLevel = (lvl: LevelScope) => {
   if (currentScope.value === lvl) {
     recentQuestionIds.value = [];
     loadNextQuestion();
   } else {
-    setScope(lvl); // 触发 watch(currentScope)
+    setScope(lvl);
   }
 };
 
@@ -40,82 +68,91 @@ const changeMech = (mech: string) => {
   loadNextQuestion();
 };
 
+const addExtraQuota = () => {
+  extraNewBonus.value += 10;
+  isDailyLimitReached.value = false;
+  loadNextQuestion();
+};
+
 const loadNextQuestion = async () => {
-  // Reset state
   userChoice.value = '';
   isAnswered.value = false;
   isCorrect.value = false;
   showExplanation.value = false;
+  isDailyLimitReached.value = false;
 
-  // 1. 获取已熟记题目集合
-  const masteredIds = new Set(
-    (await db.progress.where('status').equals('mastered').toArray()).map(p => p.questionId)
-  );
+  const limits = getDailyLimits();
+  dailyNewLimit.value = limits.dailyNewLimit;
 
-  // 2. 利用 Dexie 索引定位题目，避免全表扫描
-  let availableQuestions: Question[] = [];
-  let totalInCategory = 0;
+  const stats = await getTodayStudyStats(null);
+  newToday.value = stats.newCountToday;
 
+  // 正常新学模式下检查每日新学限额
+  if (!isPracticeMode.value && newToday.value >= effectiveNewLimit.value) {
+    isDailyLimitReached.value = true;
+    currentQuestion.value = null;
+    return;
+  }
+
+  // 读取所有进度，区分 new / learning / mastered
+  const allProgress = await db.progress.toArray();
+  const progressMap = new Map(allProgress.map(p => [p.questionId, p]));
+
+  let scopeQuestions: Question[] = [];
   if (currentScope.value !== 'ALL' && currentMechFilter.value !== 'ALL') {
-    const questions = await db.questions
+    scopeQuestions = await db.questions
       .where('level').equals(currentScope.value)
       .filter(q => q.mechanism === currentMechFilter.value)
       .toArray();
-    totalInCategory = questions.length;
-    availableQuestions = questions.filter(q => !masteredIds.has(q.id));
   } else if (currentScope.value !== 'ALL') {
-    const questions = await db.questions
+    scopeQuestions = await db.questions
       .where('level').equals(currentScope.value)
       .toArray();
-    totalInCategory = questions.length;
-    availableQuestions = questions.filter(q => !masteredIds.has(q.id));
   } else if (currentMechFilter.value !== 'ALL') {
-    const questions = await db.questions
+    scopeQuestions = await db.questions
       .where('mechanism').equals(currentMechFilter.value)
       .toArray();
-    totalInCategory = questions.length;
-    availableQuestions = questions.filter(q => !masteredIds.has(q.id));
   } else {
-    totalInCategory = await db.questions.count();
-    availableQuestions = await db.questions.filter(q => !masteredIds.has(q.id)).toArray();
+    scopeQuestions = await db.questions.toArray();
   }
 
-  isCategoryEmpty.value = totalInCategory === 0;
+  isCategoryEmpty.value = scopeQuestions.length === 0;
+
+  // 新学模式仅抽 status === 'new'；自由刷题模式可抽所有未熟记题
+  const availableQuestions = scopeQuestions.filter(q => {
+    const p = progressMap.get(q.id);
+    if (!p) return true;
+    if (isPracticeMode.value) {
+      return p.status !== 'mastered';
+    }
+    return p.status === 'new';
+  });
 
   if (availableQuestions.length === 0) {
     currentQuestion.value = null;
     return;
   }
 
-  // Filter out recently asked questions to avoid immediate repetition
   let candidates = availableQuestions.filter(q => !recentQuestionIds.value.includes(q.id));
   if (candidates.length === 0) {
     recentQuestionIds.value = [];
     candidates = availableQuestions;
   }
 
-  // Pick a random question
   const randomIndex = Math.floor(Math.random() * candidates.length);
   const selected = candidates[randomIndex];
   currentQuestion.value = selected;
 
-  // Update history
   recentQuestionIds.value.push(selected.id);
   if (recentQuestionIds.value.length > 20) {
     recentQuestionIds.value.shift();
   }
 
-  // Load progress
-  let progress = await db.progress.get(selected.id);
-  if (!progress) {
-    progress = createDefaultProgress(selected.id);
-  }
-  currentProgress.value = progress;
+  currentProgress.value = progressMap.get(selected.id) || createDefaultProgress(selected.id);
 };
 
 const handleSelect = (option: string) => {
   if (isAnswered.value) return;
-  
   userChoice.value = option;
   isAnswered.value = true;
   isCorrect.value = option === currentQuestion.value?.answer;
@@ -124,11 +161,8 @@ const handleSelect = (option: string) => {
 
 const handleToggleMaster = async () => {
   if (!currentQuestion.value || !currentProgress.value) return;
-  
   const nextVal = currentProgress.value.status !== 'mastered';
   await toggleMastered(currentQuestion.value.id, nextVal);
-  
-  // Reload local progress state
   const updated = await db.progress.get(currentQuestion.value.id);
   if (updated) {
     currentProgress.value = updated;
@@ -137,16 +171,13 @@ const handleToggleMaster = async () => {
 
 const handleRateDifficulty = async (quality: number) => {
   if (!currentQuestion.value) return;
-  
-  // Update SM-2 progress
   await recordAttempt(
     currentQuestion.value.id,
     userChoice.value,
     isCorrect.value,
-    quality
+    quality,
+    isPracticeMode.value ? 'practice' : 'new'
   );
-
-  // Load next question
   await loadNextQuestion();
 };
 
@@ -158,34 +189,57 @@ onMounted(loadNextQuestion);
     <div class="header">
       <div class="title-row">
         <div>
-          <h2>每日词辨挑战</h2>
-          <p>自动挑选未熟记的题目，点击选项答题并评估掌握程度。</p>
+          <h2>{{ isPracticeMode ? '自由刷题' : '每日新词学习' }}</h2>
+          <p v-if="!isPracticeMode">
+            仅抽取未学新词 · 今日已新学 <strong>{{ newToday }}</strong> / {{ effectiveNewLimit }} 题
+          </p>
+          <p v-else>
+            自由突击模式 · 不消耗每日新学名额，也不改变 FSRS 记忆排程
+          </p>
         </div>
-        <div class="level-tabs">
-          <button 
-            v-for="lvl in ['ALL', 'TEM-4', 'TEM-8']" 
-            :key="lvl"
-            class="level-tab-btn" 
-            :class="{ active: currentScope === lvl }"
-            @click="changeLevel(lvl as LevelScope)"
+        <div class="header-controls">
+          <button
+            type="button"
+            class="mode-switch-btn"
+            :class="{ active: isPracticeMode }"
+            @click="togglePracticeMode"
           >
-            {{ lvl === 'ALL' ? '综合' : lvl }}
+            {{ isPracticeMode ? '切回新词学习' : '自由刷题模式' }}
           </button>
+          <div class="level-tabs">
+            <button
+              v-for="lvl in ['ALL', 'TEM-4', 'TEM-8']"
+              :key="lvl"
+              type="button"
+              class="level-tab-btn"
+              :class="{ active: currentScope === lvl }"
+              @click="changeLevel(lvl as LevelScope)"
+            >
+              {{ lvl === 'ALL' ? '综合' : lvl }}
+            </button>
+          </div>
         </div>
+      </div>
+
+      <!-- 今日新学进度条 -->
+      <div v-if="!isPracticeMode" class="mini-progress-track">
+        <div class="mini-progress-fill" :style="{ width: `${newProgressPercent}%` }"></div>
       </div>
 
       <!-- 考点机制专项突破栏 -->
       <div class="mech-tabs-bar">
-        <span class="mech-tabs-label">专项突破：</span>
+        <span class="mech-tabs-label">专项筛选：</span>
         <div class="mech-tabs">
-          <button 
+          <button
+            type="button"
             class="mech-tab-btn"
             :class="{ active: currentMechFilter === 'ALL' }"
             @click="changeMech('ALL')"
           >全部考点</button>
-          <button 
-            v-for="(v, k) in TAXONOMY_MECHANISMS" 
+          <button
+            v-for="(v, k) in TAXONOMY_MECHANISMS"
             :key="k"
+            type="button"
             class="mech-tab-btn"
             :class="{ active: currentMechFilter === k }"
             @click="changeMech(k)"
@@ -214,17 +268,31 @@ onMounted(loadNextQuestion);
         :optionsList="currentQuestion.options"
         :taxonomyNotes="currentQuestion.taxonomy_notes"
         :mechanism="currentQuestion.mechanism"
-        :prevInterval="currentProgress?.interval"
-        :prevEase="currentProgress?.ease"
-        :prevRepetitions="currentProgress?.repetitions"
+        :progress="currentProgress"
         :isReviewMode="false"
+        :isPracticeMode="isPracticeMode"
         @toggleMaster="handleToggleMaster"
         @rateDifficulty="handleRateDifficulty"
       />
     </div>
 
     <div v-else class="empty-state glass-card">
-      <template v-if="isCategoryEmpty">
+      <template v-if="isDailyLimitReached">
+        <div class="empty-icon success">
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path>
+            <polyline points="22 4 12 14.01 9 11.01"></polyline>
+          </svg>
+        </div>
+        <h3>今日新学目标已达成（{{ newToday }} / {{ effectiveNewLimit }} 题）</h3>
+        <p>新学词汇已自动纳入 FSRS 记忆曲线。建议先去“智能复习”巩固到期词条，或按需临时加量。</p>
+        <div class="empty-actions">
+          <button type="button" class="btn-primary" @click="addExtraQuota">再加学 10 题</button>
+          <button type="button" class="mode-switch-btn" @click="togglePracticeMode">进入自由刷题</button>
+        </div>
+      </template>
+
+      <template v-else-if="isCategoryEmpty">
         <div class="empty-icon neutral">
           <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path>
@@ -233,6 +301,7 @@ onMounted(loadNextQuestion);
         <h3>当前考点暂未收录题目</h3>
         <p>该分类题库正在整理扩充中，可以切换其他考点或学段继续练习。</p>
       </template>
+
       <template v-else>
         <div class="empty-icon success">
           <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -240,8 +309,8 @@ onMounted(loadNextQuestion);
             <polyline points="22 4 12 14.01 9 11.01"></polyline>
           </svg>
         </div>
-        <h3>该分类下题目均已熟记</h3>
-        <p>可以前往“智能复习”巩固记忆，或在“词库浏览”中重置部分词条进度。</p>
+        <h3>{{ isPracticeMode ? '该分类下题目均已熟记' : '该分类下暂无未学新题' }}</h3>
+        <p>所有词条都已进入记忆曲线或已熟记，可以前往“智能复习”巩固记忆，或切换其他考点。</p>
       </template>
     </div>
   </div>
@@ -251,13 +320,15 @@ onMounted(loadNextQuestion);
 .quiz-view {
   display: flex;
   flex-direction: column;
-  gap: 1.5rem;
+  gap: 1.25rem;
   max-width: 800px;
   margin: 0 auto;
 }
 
 .header {
-  margin-bottom: 0.5rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
 }
 
 .title-row {
@@ -265,7 +336,37 @@ onMounted(loadNextQuestion);
   justify-content: space-between;
   align-items: center;
   flex-wrap: wrap;
-  gap: 1rem;
+  gap: 0.85rem;
+}
+
+.header-controls {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  flex-wrap: wrap;
+}
+
+.mode-switch-btn {
+  padding: 0.45rem 0.85rem;
+  min-height: 36px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-color);
+  background: var(--bg-surface);
+  color: var(--text-muted);
+  font-size: 0.82rem;
+  font-weight: 600;
+  transition: border-color 0.15s ease, color 0.15s ease, background-color 0.15s ease;
+}
+
+.mode-switch-btn:hover {
+  border-color: var(--primary);
+  color: var(--primary);
+}
+
+.mode-switch-btn.active {
+  background: var(--teal-soft);
+  border-color: var(--primary);
+  color: var(--primary);
 }
 
 .level-tabs {
@@ -301,11 +402,25 @@ onMounted(loadNextQuestion);
   font-weight: 700;
 }
 
+.mini-progress-track {
+  width: 100%;
+  height: 5px;
+  background: var(--bg-subtle);
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.mini-progress-fill {
+  height: 100%;
+  background: var(--primary);
+  border-radius: 999px;
+  transition: width 0.3s ease;
+}
+
 .mech-tabs-bar {
   display: flex;
   align-items: center;
   gap: 0.65rem;
-  margin-top: 0.8rem;
   flex-wrap: wrap;
 }
 
@@ -386,5 +501,14 @@ onMounted(loadNextQuestion);
 .empty-state h3 {
   font-size: 1.3rem;
   margin-top: 0.25rem;
+}
+
+.empty-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  justify-content: center;
+  margin-top: 0.5rem;
 }
 </style>

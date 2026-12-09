@@ -70,6 +70,11 @@ export function useSync() {
             nextReview: cloudItem.nextReview,
             lastAnswered: cloudItem.lastAnswered,
             updatedAt: cloudTime || Date.now(),
+            stability: cloudItem.stability ?? 0,
+            difficulty: cloudItem.difficulty ?? 0,
+            lapses: cloudItem.lapses ?? 0,
+            fsrsState: cloudItem.fsrsState ?? 0,
+            learningSteps: cloudItem.learningSteps ?? 0,
           });
         } else if (cloudTime > localTime && cloudItem.status !== 'new') {
           // 云端较新，更新到本地
@@ -82,6 +87,11 @@ export function useSync() {
             nextReview: cloudItem.nextReview,
             lastAnswered: cloudItem.lastAnswered,
             updatedAt: cloudTime,
+            stability: cloudItem.stability ?? localItem.stability ?? 0,
+            difficulty: cloudItem.difficulty ?? localItem.difficulty ?? 0,
+            lapses: cloudItem.lapses ?? localItem.lapses ?? 0,
+            fsrsState: cloudItem.fsrsState ?? localItem.fsrsState ?? 0,
+            learningSteps: cloudItem.learningSteps ?? localItem.learningSteps ?? 0,
           });
         }
       }

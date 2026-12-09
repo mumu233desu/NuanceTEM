@@ -14,6 +14,11 @@ interface SyncItem {
   nextReview: number;
   lastAnswered: number;
   updatedAt?: number;
+  stability?: number;
+  difficulty?: number;
+  lapses?: number;
+  fsrsState?: number;
+  learningSteps?: number;
 }
 
 export const onRequestPost: PagesFunction<Env> = async (context) => {
@@ -64,10 +69,17 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
     // 使用 D1 batch 执行批量 Upsert
     const statements = validItems.map(item => {
       const updatedAt = Number.isFinite(item.updatedAt) ? item.updatedAt! : item.lastAnswered || now;
+      const stability = Number.isFinite(item.stability) ? item.stability! : 0;
+      const difficulty = Number.isFinite(item.difficulty) ? item.difficulty! : 0;
+      const lapses = Number.isFinite(item.lapses) ? item.lapses! : 0;
+      const fsrsState = Number.isFinite(item.fsrsState) ? item.fsrsState! : 0;
+      const learningSteps = Number.isFinite(item.learningSteps) ? item.learningSteps! : 0;
+
       return context.env.DB.prepare(`
         INSERT INTO user_progress (
-          user_id, question_id, status, interval, ease, repetitions, next_review, last_answered, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+          user_id, question_id, status, interval, ease, repetitions, next_review, last_answered, updated_at,
+          stability, difficulty, lapses, fsrs_state, learning_steps
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(user_id, question_id) DO UPDATE SET
           status = excluded.status,
           interval = excluded.interval,
@@ -75,7 +87,12 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
           repetitions = excluded.repetitions,
           next_review = excluded.next_review,
           last_answered = excluded.last_answered,
-          updated_at = excluded.updated_at
+          updated_at = excluded.updated_at,
+          stability = excluded.stability,
+          difficulty = excluded.difficulty,
+          lapses = excluded.lapses,
+          fsrs_state = excluded.fsrs_state,
+          learning_steps = excluded.learning_steps
         WHERE excluded.updated_at >= user_progress.updated_at
       `).bind(
         payload.userId,
@@ -86,7 +103,12 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
         item.repetitions,
         item.nextReview,
         item.lastAnswered,
-        updatedAt
+        updatedAt,
+        stability,
+        difficulty,
+        lapses,
+        fsrsState,
+        learningSteps
       );
     });
 
