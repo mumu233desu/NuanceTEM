@@ -8,7 +8,7 @@ Usage:
   # (Free non-commercial tier: 1,000 queries/day per API key)
   set MW_COLLEGIATE_KEY=your_collegiate_key
   set MW_THESAURUS_KEY=your_thesaurus_key
-  python scripts/enrich_vocab_en.py --source mw --limit 950
+  python scripts/enrich_vocab_en.py --source mw --limit 150 --workers 4
 
   # Re-extract from local raw JSON cache without making any network requests:
   python scripts/enrich_vocab_en.py --source mw --rebuild-only
@@ -18,6 +18,7 @@ Usage:
 """
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import json
 import os
 import re
@@ -32,17 +33,29 @@ sys.stdout.reconfigure(encoding="utf-8")
 ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 DEFAULT_VOCAB_PATH = os.path.join(ROOT_DIR, "public", "data", "vocab", "core_vocab.json")
 CACHE_DIR = os.path.join(ROOT_DIR, "scripts", "cache", "mw_raw")
-UA = "NuanceTEM-DictEnricher/2.0"
+UA = "NuanceTEM-DictEnricher/2.1"
 
 
 def safe_cache_name(word: str) -> str:
     return re.sub(r"[^a-zA-Z0-9._-]", "_", word.lower().strip())
 
 
-def fetch_json(url: str):
-    req = urllib.request.Request(url, headers={"User-Agent": UA})
-    with urllib.request.urlopen(req, timeout=15) as resp:
-        return json.loads(resp.read().decode("utf-8"))
+def fetch_json(url: str, retries: int = 2):
+    last_err = None
+    for attempt in range(retries + 1):
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": UA})
+            with urllib.request.urlopen(req, timeout=15) as resp:
+                return json.loads(resp.read().decode("utf-8"))
+        except urllib.error.HTTPError as e:
+            if e.code in (403, 429) or e.code < 500:
+                raise
+            last_err = e
+        except (urllib.error.URLError, TimeoutError) as e:
+            last_err = e
+        if attempt < retries:
+            time.sleep(0.6 * (attempt + 1))
+    raise last_err  # type: ignore[misc]
 
 
 def clean_mw_text(text: str) -> str:
@@ -131,7 +144,6 @@ def extract_collegiate_fields(data, target_word: str = "") -> dict:
         entries_to_use = dict_entries[:2]
 
     for entry in entries_to_use:
-
         # Audio URL from first available pronunciation
         if not audio_url:
             prs = entry.get("hwi", {}).get("prs", [])
@@ -147,6 +159,16 @@ def extract_collegiate_fields(data, target_word: str = "") -> dict:
         for s in entry.get("shortdef", [])[:2]:
             if len(en_definitions) < 4 and s:
                 en_definitions.append({"pos": pos, "def": s})
+
+        # Cross-reference fallback (e.g., British spelling variants like diarrhoea -> diarrhea)
+        if not en_definitions and isinstance(entry.get("cxs"), list):
+            for cx in entry["cxs"][:2]:
+                if not isinstance(cx, dict):
+                    continue
+                cxl = cx.get("cxl", "").strip()
+                targets = [t.get("cxt", "").strip() for t in cx.get("cxtis", []) if isinstance(t, dict) and t.get("cxt")]
+                if cxl and targets:
+                    en_definitions.append({"pos": pos, "def": f"{cxl} {', '.join(targets)}"})
 
         # Verbal illustrations (vis) inside def -> sseq -> sense -> dt
         if len(examples) < 3:
@@ -254,24 +276,50 @@ def extract_thesaurus_fields(data, target_word: str = "") -> dict:
     return result
 
 
-def fetch_or_load_mw(endpoint: str, word: str, api_key: str, rebuild_only: bool) -> tuple[object, bool]:
-    """Returns (json_data, made_network_call)."""
+def cache_path_for(endpoint: str, word: str) -> str:
     subdir = os.path.join(CACHE_DIR, endpoint)
     os.makedirs(subdir, exist_ok=True)
-    cache_path = os.path.join(subdir, f"{safe_cache_name(word)}.json")
+    return os.path.join(subdir, f"{safe_cache_name(word)}.json")
 
-    if os.path.exists(cache_path):
-        with open(cache_path, "r", encoding="utf-8") as f:
-            return json.load(f), False
 
-    if rebuild_only or not api_key:
-        return None, False
+def fetch_mw_word_to_cache(word: str, collegiate_key: str, thesaurus_key: str, delay: float) -> tuple[str, int, int, int | None]:
+    """Fetch uncached endpoints for a word. Returns (word, col_calls, thes_calls, quota_err_code)."""
+    col_calls = 0
+    thes_calls = 0
 
-    url = f"https://www.dictionaryapi.com/api/v3/references/{endpoint}/json/{urllib.parse.quote(word)}?key={api_key}"
-    data = fetch_json(url)
-    with open(cache_path, "w", encoding="utf-8") as f:
-        json.dump(data, f, ensure_ascii=False)
-    return data, True
+    if collegiate_key:
+        cp = cache_path_for("collegiate", word)
+        if not os.path.exists(cp):
+            url = f"https://www.dictionaryapi.com/api/v3/references/collegiate/json/{urllib.parse.quote(word)}?key={collegiate_key}"
+            try:
+                data = fetch_json(url)
+                with open(cp, "w", encoding="utf-8") as f:
+                    json.dump(data, f, ensure_ascii=False)
+                col_calls = 1
+                time.sleep(delay)
+            except urllib.error.HTTPError as e:
+                if e.code in (403, 429):
+                    return word, col_calls, thes_calls, e.code
+            except (urllib.error.URLError, TimeoutError):
+                pass
+
+    if thesaurus_key:
+        tp = cache_path_for("thesaurus", word)
+        if not os.path.exists(tp):
+            url = f"https://www.dictionaryapi.com/api/v3/references/thesaurus/json/{urllib.parse.quote(word)}?key={thesaurus_key}"
+            try:
+                data = fetch_json(url)
+                with open(tp, "w", encoding="utf-8") as f:
+                    json.dump(data, f, ensure_ascii=False)
+                thes_calls = 1
+                time.sleep(delay)
+            except urllib.error.HTTPError as e:
+                if e.code in (403, 429):
+                    return word, col_calls, thes_calls, e.code
+            except (urllib.error.URLError, TimeoutError):
+                pass
+
+    return word, col_calls, thes_calls, None
 
 
 def lookup_freedict(word: str) -> dict:
@@ -303,8 +351,9 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--source", choices=["mw", "freedict"], default="mw")
     parser.add_argument("--book", default=DEFAULT_VOCAB_PATH)
-    parser.add_argument("--limit", type=int, default=950, help="Max network requests per endpoint per run")
-    parser.add_argument("--delay", type=float, default=0.15)
+    parser.add_argument("--limit", type=int, default=150, help="Max new words to fetch per run")
+    parser.add_argument("--workers", type=int, default=4, help="Concurrent worker threads for MW fetching")
+    parser.add_argument("--delay", type=float, default=0.1)
     parser.add_argument("--rebuild-only", action="store_true", help="Only re-extract from local raw JSON cache")
     args = parser.parse_args()
 
@@ -320,95 +369,91 @@ def main():
         items = json.load(f)
 
     net_calls = {"collegiate": 0, "thesaurus": 0}
-    updated = 0
     quota_hit = False
 
-    for idx, item in enumerate(items):
-        word = item["target_word"]
-
-        if args.source == "freedict":
+    if args.source == "freedict":
+        for item in items:
             if item.get("en_definitions"):
                 continue
             if net_calls["collegiate"] >= args.limit:
                 break
             net_calls["collegiate"] += 1
             try:
-                fields = lookup_freedict(word)
+                fields = lookup_freedict(item["target_word"])
                 if fields:
                     item.update(fields)
-                    updated += 1
             except (urllib.error.URLError, urllib.error.HTTPError, TimeoutError):
                 pass
             time.sleep(args.delay)
-            continue
-
-        # Merriam-Webster Collegiate + Thesaurus mode
-        changed = False
-        if collegiate_key or args.rebuild_only:
-            if net_calls["collegiate"] < args.limit or args.rebuild_only:
-                try:
-                    c_data, did_net = fetch_or_load_mw("collegiate", word, collegiate_key, args.rebuild_only)
-                    if did_net:
-                        net_calls["collegiate"] += 1
-                        time.sleep(args.delay)
-                    if c_data is not None:
-                        c_fields = extract_collegiate_fields(c_data, word)
-                        if c_fields:
-                            item.update(c_fields)
-                            changed = True
-                except urllib.error.HTTPError as e:
-                    if e.code in (403, 429):
-                        print(f"[collegiate] HTTP {e.code} reached at word '{word}', stopping network calls.")
-                        quota_hit = True
-                        break
-                except (urllib.error.URLError, TimeoutError):
-                    pass
-
-        if thesaurus_key or args.rebuild_only:
-            if net_calls["thesaurus"] < args.limit or args.rebuild_only:
-                try:
-                    t_data, did_net = fetch_or_load_mw("thesaurus", word, thesaurus_key, args.rebuild_only)
-                    if did_net:
-                        net_calls["thesaurus"] += 1
-                        time.sleep(args.delay)
-                    if t_data is not None:
-                        t_fields = extract_thesaurus_fields(t_data, word)
-                        if t_fields:
-                            item.update(t_fields)
-                            changed = True
-                except urllib.error.HTTPError as e:
-                    if e.code in (403, 429):
-                        print(f"[thesaurus] HTTP {e.code} reached at word '{word}', stopping network calls.")
-                        quota_hit = True
-                        break
-                except (urllib.error.URLError, TimeoutError):
-                    pass
-
-        if changed:
-            updated += 1
-
-        if (idx + 1) % 50 == 0 and (net_calls["collegiate"] > 0 or net_calls["thesaurus"] > 0):
-            print(
-                f"Progress {idx + 1}/{len(items)} | updated={updated} | "
-                f"net_calls(col={net_calls['collegiate']}, thes={net_calls['thesaurus']})"
-            )
-            with open(args.book, "w", encoding="utf-8") as f:
-                json.dump(items, f, ensure_ascii=False, indent=2)
-
+    else:
         if not args.rebuild_only:
-            col_done = (not collegiate_key) or (net_calls["collegiate"] >= args.limit)
-            thes_done = (not thesaurus_key) or (net_calls["thesaurus"] >= args.limit)
-            if col_done and thes_done:
-                break
+            pending_words = []
+            for item in items:
+                w = item["target_word"]
+                needs_col = bool(collegiate_key) and not os.path.exists(cache_path_for("collegiate", w))
+                needs_thes = bool(thesaurus_key) and not os.path.exists(cache_path_for("thesaurus", w))
+                if needs_col or needs_thes:
+                    pending_words.append(w)
+                    if len(pending_words) >= args.limit:
+                        break
+
+            if pending_words:
+                print(f"Fetching {len(pending_words)} uncached words with {args.workers} workers...")
+                with ThreadPoolExecutor(max_workers=max(1, args.workers)) as pool:
+                    futures = [
+                        pool.submit(fetch_mw_word_to_cache, w, collegiate_key, thesaurus_key, args.delay)
+                        for w in pending_words
+                    ]
+                    done_count = 0
+                    for fut in as_completed(futures):
+                        w, cc, tc, err_code = fut.result()
+                        net_calls["collegiate"] += cc
+                        net_calls["thesaurus"] += tc
+                        done_count += 1
+                        if err_code is not None:
+                            print(f"HTTP {err_code} quota/rate limit reached at '{w}', cancelling remaining.")
+                            quota_hit = True
+                            for f_rem in futures:
+                                f_rem.cancel()
+                            break
+                        if done_count % 50 == 0:
+                            print(f"Fetched {done_count}/{len(pending_words)} words...")
+
+        # Extract from all cached entries
+        updated = 0
+        for item in items:
+            w = item["target_word"]
+            changed = False
+            cp = cache_path_for("collegiate", w)
+            if os.path.exists(cp):
+                with open(cp, "r", encoding="utf-8") as f:
+                    c_fields = extract_collegiate_fields(json.load(f), w)
+                if c_fields:
+                    item.update(c_fields)
+                    changed = True
+            tp = cache_path_for("thesaurus", w)
+            if os.path.exists(tp):
+                with open(tp, "r", encoding="utf-8") as f:
+                    t_fields = extract_thesaurus_fields(json.load(f), w)
+                if t_fields:
+                    item.update(t_fields)
+                    changed = True
+            if changed:
+                updated += 1
+
+        with open(args.book, "w", encoding="utf-8") as f:
+            json.dump(items, f, ensure_ascii=False, indent=2)
+
+        print(
+            f"Done! updated={updated}/{len(items)}, "
+            f"net_calls(collegiate={net_calls['collegiate']}, thesaurus={net_calls['thesaurus']}), "
+            f"quota_hit={quota_hit}"
+        )
+        return
 
     with open(args.book, "w", encoding="utf-8") as f:
         json.dump(items, f, ensure_ascii=False, indent=2)
-
-    print(
-        f"Done! updated={updated}/{len(items)}, "
-        f"net_calls(collegiate={net_calls['collegiate']}, thesaurus={net_calls['thesaurus']}), "
-        f"quota_hit={quota_hit}"
-    )
+    print(f"Done! freedict net_calls={net_calls['collegiate']}")
 
 
 if __name__ == "__main__":
