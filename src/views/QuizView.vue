@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, onMounted, watch } from 'vue';
+import { ref, computed, onMounted, onUnmounted, watch } from 'vue';
 import {
   db,
   type Question,
@@ -291,7 +291,55 @@ const handleUndoPrevious = async () => {
   reRatingFrom.value = snap.chosenQuality;
 };
 
-onMounted(loadNextQuestion);
+const onKeydown = (e: KeyboardEvent) => {
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
+  const tag = (e.target as HTMLElement)?.tagName;
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+
+  const key = e.key.toLowerCase();
+  if ((key === 'z' || e.key === 'Backspace') && historyStack.value.length > 0 && !isPracticeMode.value) {
+    e.preventDefault();
+    handleUndoPrevious();
+    return;
+  }
+
+  if (!currentQuestion.value) return;
+
+  if (!isAnswered.value) {
+    const idxMap: Record<string, number> = { '1': 0, '2': 1, '3': 2, '4': 3, a: 0, b: 1, c: 2, d: 3 };
+    if (key in idxMap) {
+      const opt = currentQuestion.value.options[idxMap[key]];
+      if (opt) {
+        e.preventDefault();
+        handleSelect(opt);
+      }
+    }
+    return;
+  }
+
+  if (e.key === '1') {
+    e.preventDefault();
+    handleRateDifficulty(isCorrect.value ? 2 : 0);
+  } else if (e.key === '2') {
+    e.preventDefault();
+    handleRateDifficulty(3);
+  } else if (e.key === '3' || e.key === 'Enter') {
+    e.preventDefault();
+    handleRateDifficulty(4);
+  } else if (e.key === '4') {
+    e.preventDefault();
+    handleRateDifficulty(5);
+  }
+};
+
+onMounted(() => {
+  loadNextQuestion();
+  window.addEventListener('keydown', onKeydown);
+});
+
+onUnmounted(() => {
+  window.removeEventListener('keydown', onKeydown);
+});
 </script>
 
 <template>

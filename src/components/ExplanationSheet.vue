@@ -194,7 +194,7 @@ ${props.questionText}
     <!-- 合并后的底部 SRS 评分与切题栏 -->
     <div class="srs-action-bar">
       <div class="srs-hint">
-        {{ isPracticeMode ? '自由刷题模式（不改变 FSRS 记忆排程）' : '评估掌握度并进入下一题（FSRS 动态排程）' }}
+        {{ isPracticeMode ? '自由刷题模式（不改变 FSRS 记忆排程 · Enter 下一题）' : '评估掌握度并进入下一题（键盘 1–4 评分，Enter 默认良好，Z 撤销）' }}
       </div>
       <div class="rate-buttons">
         <button
@@ -203,7 +203,7 @@ ${props.questionText}
           class="rate-btn again"
           :class="{ 'was-selected': reRatingFrom !== null && reRatingFrom !== undefined && reRatingFrom <= 2 }"
         >
-          <span class="rate-label">重来</span>
+          <span class="rate-label"><kbd class="kbd">1</kbd> 重来</span>
           <span class="rate-interval">{{ intervalHints.again }}</span>
         </button>
         <button
@@ -212,7 +212,7 @@ ${props.questionText}
           class="rate-btn hard"
           :class="{ 'was-selected': reRatingFrom === 3 }"
         >
-          <span class="rate-label">困难</span>
+          <span class="rate-label"><kbd class="kbd">2</kbd> 困难</span>
           <span class="rate-interval">{{ intervalHints.hard }}</span>
         </button>
         <button
@@ -221,7 +221,7 @@ ${props.questionText}
           class="rate-btn good"
           :class="{ 'was-selected': reRatingFrom === 4 }"
         >
-          <span class="rate-label">良好</span>
+          <span class="rate-label"><kbd class="kbd">3</kbd> 良好</span>
           <span class="rate-interval">{{ intervalHints.good }}</span>
         </button>
         <button
@@ -230,7 +230,7 @@ ${props.questionText}
           class="rate-btn easy"
           :class="{ 'was-selected': reRatingFrom === 5 }"
         >
-          <span class="rate-label">简单</span>
+          <span class="rate-label"><kbd class="kbd">4</kbd> 简单</span>
           <span class="rate-interval">{{ intervalHints.easy }}</span>
         </button>
       </div>
@@ -528,9 +528,27 @@ ${props.questionText}
 }
 
 .rate-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
   font-size: 0.9rem;
   font-weight: 700;
   line-height: 1.25;
+}
+
+.kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.15rem;
+  height: 1.15rem;
+  padding: 0 0.25rem;
+  border-radius: 4px;
+  font-family: var(--font-sans);
+  font-size: 0.7rem;
+  font-weight: 700;
+  background: rgba(0, 0, 0, 0.06);
+  border: 1px solid rgba(0, 0, 0, 0.1);
 }
 
 .rate-interval {
@@ -588,6 +606,10 @@ ${props.questionText}
 
   .rate-label {
     font-size: 0.84rem;
+  }
+
+  .kbd {
+    display: none;
   }
 
   .rate-interval {
