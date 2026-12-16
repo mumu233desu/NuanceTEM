@@ -9,6 +9,8 @@ import {
   createDefaultProgress,
   getDailyLimits,
   getTodayStudyStats,
+  getTodayNewBonus,
+  setTodayNewBonus,
   TAXONOMY_MECHANISMS,
 } from '../db';
 import { useScope, type LevelScope } from '../composables/useScope';
@@ -33,7 +35,7 @@ const isDailyLimitReached = ref(false);
 
 const newToday = ref(0);
 const dailyNewLimit = ref(20);
-const extraNewBonus = ref(0);
+const extraNewBonus = ref(getTodayNewBonus());
 
 const effectiveNewLimit = computed(() => dailyNewLimit.value + extraNewBonus.value);
 const newProgressPercent = computed(() =>
@@ -70,6 +72,7 @@ const changeMech = (mech: string) => {
 
 const addExtraQuota = () => {
   extraNewBonus.value += 10;
+  setTodayNewBonus(extraNewBonus.value);
   isDailyLimitReached.value = false;
   loadNextQuestion();
 };
@@ -83,6 +86,7 @@ const loadNextQuestion = async () => {
 
   const limits = getDailyLimits();
   dailyNewLimit.value = limits.dailyNewLimit;
+  extraNewBonus.value = getTodayNewBonus();
 
   const stats = await getTodayStudyStats(null);
   newToday.value = stats.newCountToday;

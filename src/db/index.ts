@@ -95,12 +95,14 @@ class NuanceTEMDatabase extends Dexie {
 
 export const db = new NuanceTEMDatabase();
 
-// FSRS 调度器实例：目标留存率 0.9，启用轻微随机扰动防止同天扎堆
+// FSRS 调度器实例：目标留存率 0.9，启用短期巩固步长与轻微随机扰动
 const fsrsScheduler = fsrs({
   request_retention: 0.9,
   maximum_interval: 365,
   enable_fuzz: true,
   enable_short_term: true,
+  learning_steps: ['1m'],
+  relearning_steps: ['5m'],
 });
 
 // 自动熟记晋升阈值（天）
@@ -171,6 +173,30 @@ export function setDailyLimits(limits: Partial<DailyLimits>) {
     const val = Math.min(500, Math.max(0, Math.round(limits.dailyReviewLimit)));
     localStorage.setItem('dailyReviewLimit', String(val));
   }
+}
+
+const DAILY_NEW_BONUS_KEY = 'nuancetem_daily_new_bonus';
+
+export function getTodayNewBonus(): number {
+  try {
+    const raw = localStorage.getItem(DAILY_NEW_BONUS_KEY);
+    if (!raw) return 0;
+    const parsed = JSON.parse(raw) as { dayStart?: number; bonus?: number };
+    if (parsed.dayStart === getStudyDayStart() && Number.isFinite(parsed.bonus) && (parsed.bonus ?? 0) > 0) {
+      return Math.floor(parsed.bonus!);
+    }
+  } catch {
+    // ignore malformed bonus
+  }
+  return 0;
+}
+
+export function setTodayNewBonus(bonus: number) {
+  const safe = Math.max(0, Math.floor(bonus));
+  localStorage.setItem(
+    DAILY_NEW_BONUS_KEY,
+    JSON.stringify({ dayStart: getStudyDayStart(), bonus: safe })
+  );
 }
 
 export async function getTodayStudyStats(levelIds?: Set<string> | null): Promise<{
@@ -342,12 +368,12 @@ export async function recordAttempt(
   isCorrect: boolean,
   quality: number, // 0-5
   mode: StudyMode = 'new'
-) {
+): Promise<{ progress: Progress; logId: number }> {
   const timestamp = Date.now();
   const nowDate = new Date(timestamp);
 
   // 1. 记录流水日志（包含学习模式）
-  await db.logs.add({
+  const logId = await db.logs.add({
     timestamp,
     questionId,
     userChoice,
@@ -358,7 +384,8 @@ export async function recordAttempt(
 
   // 自由刷题模式不修改 FSRS 记忆排程
   if (mode === 'practice') {
-    return;
+    const existing = await db.progress.get(questionId);
+    return { progress: existing || createDefaultProgress(questionId), logId: Number(logId) };
   }
 
   // 2. 获取现有进度
@@ -387,7 +414,7 @@ export async function recordAttempt(
     ? timestamp + 365 * 24 * 60 * 60 * 1000
     : alignDueToStudyDay(nextCard.due, nowDate, nextCard.scheduled_days);
 
-  await db.progress.put({
+  const updated: Progress = {
     questionId,
     status,
     interval: scheduledDays,
@@ -401,7 +428,35 @@ export async function recordAttempt(
     lapses: nextCard.lapses,
     fsrsState: nextCard.state,
     learningSteps: nextCard.learning_steps,
+  };
+
+  await db.progress.put(updated);
+  return { progress: updated, logId: Number(logId) };
+}
+
+export async function revertAttempt(
+  questionId: string,
+  previousProgress: Progress | null,
+  logId: number | null
+): Promise<Progress | null> {
+  const now = Date.now();
+  await db.transaction('rw', db.progress, db.logs, async () => {
+    if (logId !== null) {
+      await db.logs.delete(logId);
+    }
+    if (previousProgress) {
+      await db.progress.put({
+        ...previousProgress,
+        updatedAt: now,
+      });
+    } else {
+      await db.progress.put({
+        ...createDefaultProgress(questionId),
+        updatedAt: now,
+      });
+    }
   });
+  return previousProgress ? { ...previousProgress, updatedAt: now } : null;
 }
 
 // Toggle "mastered" (熟记) status. If mastered, it will be excluded from ordinary study.
