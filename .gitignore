@@ -57,5 +57,6 @@ archive_data/
 tests/
 .wrangler/
 pipeline/tem8/.cache/
+scripts/cache/
 __pycache__/
 *.pyc
