@@ -5,6 +5,7 @@ import {
   type Question,
   type Progress,
   recordAttempt,
+  revertAttempt,
   toggleMastered,
   createDefaultProgress,
   getDailyLimits,
@@ -26,9 +27,31 @@ const isAnswered = ref(false);
 const isCorrect = ref(false);
 const showExplanation = ref(false);
 
+interface ShortTermItem {
+  question: Question;
+  dueAt: number;
+}
+
+interface QuizHistoryEntry {
+  question: Question;
+  userChoice: string;
+  isCorrect: boolean;
+  previousProgress: Progress | null;
+  logId: number;
+  chosenQuality: number;
+  wasFromShortTerm: boolean;
+  previousShortTermQueue: ShortTermItem[];
+}
+
 const recentQuestionIds = ref<string[]>([]);
 const currentMechFilter = ref<string>(localStorage.getItem('nuancetem_quiz_mech') || 'ALL');
 const isPracticeMode = ref<boolean>(localStorage.getItem('nuancetem_practice_mode') === '1');
+
+const shortTermQueue = ref<ShortTermItem[]>([]);
+const historyStack = ref<QuizHistoryEntry[]>([]);
+const lastAnsweredId = ref<string | null>(null);
+const isFromShortTerm = ref(false);
+const reRatingFrom = ref<number | null>(null);
 
 const isCategoryEmpty = ref(false);
 const isDailyLimitReached = ref(false);
@@ -77,12 +100,19 @@ const addExtraQuota = () => {
   loadNextQuestion();
 };
 
+const presentQuestion = (q: Question, prog: Progress | null, fromShortTerm: boolean) => {
+  currentQuestion.value = q;
+  currentProgress.value = prog || createDefaultProgress(q.id);
+  isFromShortTerm.value = fromShortTerm;
+};
+
 const loadNextQuestion = async () => {
   userChoice.value = '';
   isAnswered.value = false;
   isCorrect.value = false;
   showExplanation.value = false;
   isDailyLimitReached.value = false;
+  reRatingFrom.value = null;
 
   const limits = getDailyLimits();
   dailyNewLimit.value = limits.dailyNewLimit;
@@ -91,16 +121,27 @@ const loadNextQuestion = async () => {
   const stats = await getTodayStudyStats(null);
   newToday.value = stats.newCountToday;
 
-  // 正常新学模式下检查每日新学限额
-  if (!isPracticeMode.value && newToday.value >= effectiveNewLimit.value) {
-    isDailyLimitReached.value = true;
-    currentQuestion.value = null;
-    return;
-  }
-
   // 读取所有进度，区分 new / learning / mastered
   const allProgress = await db.progress.toArray();
   const progressMap = new Map(allProgress.map(p => [p.questionId, p]));
+
+  // 1. 优先检查本轮短期巩固队列：已到期则立刻插入当前练习流
+  if (!isPracticeMode.value && shortTermQueue.value.length > 0) {
+    const now = Date.now();
+    const dueIdx = shortTermQueue.value.findIndex(
+      (item) =>
+        item.dueAt <= now &&
+        (shortTermQueue.value.length === 1 || item.question.id !== lastAnsweredId.value)
+    );
+    if (dueIdx !== -1) {
+      const [item] = shortTermQueue.value.splice(dueIdx, 1);
+      presentQuestion(item.question, progressMap.get(item.question.id) || null, true);
+      return;
+    }
+  }
+
+  let hitLimit = false;
+  let picked: Question | null = null;
 
   let scopeQuestions: Question[] = [];
   if (currentScope.value !== 'ALL' && currentMechFilter.value !== 'ALL') {
@@ -122,37 +163,54 @@ const loadNextQuestion = async () => {
 
   isCategoryEmpty.value = scopeQuestions.length === 0;
 
-  // 新学模式仅抽 status === 'new'；自由刷题模式可抽所有未熟记题
-  const availableQuestions = scopeQuestions.filter(q => {
-    const p = progressMap.get(q.id);
-    if (!p) return true;
-    if (isPracticeMode.value) {
-      return p.status !== 'mastered';
-    }
-    return p.status === 'new';
-  });
+  // 正常新学模式下检查每日新学限额
+  if (!isPracticeMode.value && newToday.value >= effectiveNewLimit.value) {
+    hitLimit = true;
+  } else if (scopeQuestions.length > 0) {
+    const inShortTerm = new Set(shortTermQueue.value.map(x => x.question.id));
+    // 新学模式仅抽 status === 'new'；自由刷题模式可抽所有未熟记题
+    const availableQuestions = scopeQuestions.filter(q => {
+      if (inShortTerm.has(q.id)) return false;
+      const p = progressMap.get(q.id);
+      if (!p) return true;
+      if (isPracticeMode.value) {
+        return p.status !== 'mastered';
+      }
+      return p.status === 'new';
+    });
 
-  if (availableQuestions.length === 0) {
-    currentQuestion.value = null;
+    if (availableQuestions.length > 0) {
+      let candidates = availableQuestions.filter(q => !recentQuestionIds.value.includes(q.id));
+      if (candidates.length === 0) {
+        recentQuestionIds.value = [];
+        candidates = availableQuestions;
+      }
+      const randomIndex = Math.floor(Math.random() * candidates.length);
+      picked = candidates[randomIndex];
+    }
+  }
+
+  if (picked) {
+    recentQuestionIds.value.push(picked.id);
+    if (recentQuestionIds.value.length > 20) {
+      recentQuestionIds.value.shift();
+    }
+    presentQuestion(picked, progressMap.get(picked.id) || null, false);
     return;
   }
 
-  let candidates = availableQuestions.filter(q => !recentQuestionIds.value.includes(q.id));
-  if (candidates.length === 0) {
-    recentQuestionIds.value = [];
-    candidates = availableQuestions;
+  // 2. 新词已达上限或已抽完时，若本轮仍有短期重学词条，提前拉出巩固
+  if (!isPracticeMode.value && shortTermQueue.value.length > 0) {
+    shortTermQueue.value.sort((a, b) => a.dueAt - b.dueAt);
+    const item = shortTermQueue.value.shift()!;
+    presentQuestion(item.question, progressMap.get(item.question.id) || null, true);
+    return;
   }
 
-  const randomIndex = Math.floor(Math.random() * candidates.length);
-  const selected = candidates[randomIndex];
-  currentQuestion.value = selected;
-
-  recentQuestionIds.value.push(selected.id);
-  if (recentQuestionIds.value.length > 20) {
-    recentQuestionIds.value.shift();
+  currentQuestion.value = null;
+  if (hitLimit) {
+    isDailyLimitReached.value = true;
   }
-
-  currentProgress.value = progressMap.get(selected.id) || createDefaultProgress(selected.id);
 };
 
 const handleSelect = (option: string) => {
@@ -175,14 +233,62 @@ const handleToggleMaster = async () => {
 
 const handleRateDifficulty = async (quality: number) => {
   if (!currentQuestion.value) return;
-  await recordAttempt(
-    currentQuestion.value.id,
+  const q = currentQuestion.value;
+  const prevSnapshot = currentProgress.value ? { ...currentProgress.value } : null;
+  const prevShortTerm = shortTermQueue.value.map((item) => ({ ...item }));
+
+  const { progress: updated, logId } = await recordAttempt(
+    q.id,
     userChoice.value,
     isCorrect.value,
     quality,
     isPracticeMode.value ? 'practice' : 'new'
   );
+
+  lastAnsweredId.value = q.id;
+
+  if (!isPracticeMode.value) {
+    shortTermQueue.value = shortTermQueue.value.filter((item) => item.question.id !== q.id);
+    if (updated.interval < 1) {
+      shortTermQueue.value.push({ question: q, dueAt: updated.nextReview });
+    }
+
+    historyStack.value = [
+      ...historyStack.value.slice(-19),
+      {
+        question: q,
+        userChoice: userChoice.value,
+        isCorrect: isCorrect.value,
+        previousProgress: prevSnapshot,
+        logId,
+        chosenQuality: quality,
+        wasFromShortTerm: isFromShortTerm.value,
+        previousShortTermQueue: prevShortTerm,
+      },
+    ];
+  }
+
   await loadNextQuestion();
+};
+
+const handleUndoPrevious = async () => {
+  if (historyStack.value.length === 0 || isPracticeMode.value) return;
+  const snap = historyStack.value[historyStack.value.length - 1];
+  historyStack.value = historyStack.value.slice(0, -1);
+
+  const restored = await revertAttempt(snap.question.id, snap.previousProgress, snap.logId);
+  shortTermQueue.value = snap.previousShortTermQueue.map((item) => ({ ...item }));
+  newToday.value = Math.max(0, newToday.value - 1);
+  isDailyLimitReached.value = false;
+
+  currentQuestion.value = snap.question;
+  currentProgress.value = restored || createDefaultProgress(snap.question.id);
+  isFromShortTerm.value = snap.wasFromShortTerm;
+  userChoice.value = snap.userChoice;
+  isCorrect.value = snap.isCorrect;
+  isAnswered.value = true;
+  showExplanation.value = true;
+  reRatingFrom.value = snap.chosenQuality;
 };
 
 onMounted(loadNextQuestion);
@@ -275,8 +381,11 @@ onMounted(loadNextQuestion);
         :progress="currentProgress"
         :isReviewMode="false"
         :isPracticeMode="isPracticeMode"
+        :reRatingFrom="reRatingFrom"
+        :canUndo="historyStack.length > 0"
         @toggleMaster="handleToggleMaster"
         @rateDifficulty="handleRateDifficulty"
+        @undo="handleUndoPrevious"
       />
     </div>
 

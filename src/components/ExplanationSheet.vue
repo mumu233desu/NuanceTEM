@@ -19,16 +19,28 @@ const props = withDefaults(defineProps<{
   progress?: Progress | null;
   isReviewMode?: boolean;
   isPracticeMode?: boolean;
+  reRatingFrom?: number | null;
+  canUndo?: boolean;
 }>(), {
   progress: null,
   isReviewMode: false,
   isPracticeMode: false,
+  reRatingFrom: null,
+  canUndo: false,
 });
 
 const emit = defineEmits<{
   (e: 'toggleMaster'): void;
   (e: 'rateDifficulty', quality: number): void;
+  (e: 'undo'): void;
 }>();
+
+const qualityLabel = (q: number) => {
+  if (q <= 2) return '重来';
+  if (q === 3) return '困难';
+  if (q === 4) return '良好';
+  return '简单';
+};
 
 const orderedAnalysis = computed(() => {
   const entries = Object.entries(props.analysis || {});
@@ -53,7 +65,7 @@ const intervalHints = computed(() => {
   }
   const hints = previewFSRS(props.progress);
   return {
-    again: props.isReviewMode ? '本轮重练' : hints.again,
+    again: hints.again,
     hard: hints.hard,
     good: hints.good,
     easy: hints.easy,
@@ -83,6 +95,10 @@ ${props.questionText}
 
 <template>
   <div v-if="visible" class="explanation-sheet scale-in" aria-live="polite">
+    <div v-if="reRatingFrom !== null && reRatingFrom !== undefined" class="rerate-banner">
+      已返回上一题（原评分：<strong>{{ qualityLabel(reRatingFrom) }}</strong>）— 请重新选择评分或按 <strong>1–4</strong> 修改
+    </div>
+
     <!-- 紧凑头部：对错状态 + 考点标签 + 快捷操作 -->
     <div class="sheet-header">
       <div class="status-group">
@@ -101,6 +117,16 @@ ${props.questionText}
       </div>
 
       <div class="header-actions">
+        <button
+          v-if="canUndo && !isPracticeMode"
+          type="button"
+          class="action-chip"
+          @click="emit('undo')"
+          title="撤销上一题评分 (Z / Backspace)"
+        >
+          <span>撤销上一题</span>
+        </button>
+
         <button
           type="button"
           class="action-chip"
@@ -175,6 +201,7 @@ ${props.questionText}
           type="button"
           @click="emit('rateDifficulty', isCorrect ? 2 : 0)"
           class="rate-btn again"
+          :class="{ 'was-selected': reRatingFrom !== null && reRatingFrom !== undefined && reRatingFrom <= 2 }"
         >
           <span class="rate-label">重来</span>
           <span class="rate-interval">{{ intervalHints.again }}</span>
@@ -183,6 +210,7 @@ ${props.questionText}
           type="button"
           @click="emit('rateDifficulty', 3)"
           class="rate-btn hard"
+          :class="{ 'was-selected': reRatingFrom === 3 }"
         >
           <span class="rate-label">困难</span>
           <span class="rate-interval">{{ intervalHints.hard }}</span>
@@ -191,6 +219,7 @@ ${props.questionText}
           type="button"
           @click="emit('rateDifficulty', 4)"
           class="rate-btn good"
+          :class="{ 'was-selected': reRatingFrom === 4 }"
         >
           <span class="rate-label">良好</span>
           <span class="rate-interval">{{ intervalHints.good }}</span>
@@ -199,6 +228,7 @@ ${props.questionText}
           type="button"
           @click="emit('rateDifficulty', 5)"
           class="rate-btn easy"
+          :class="{ 'was-selected': reRatingFrom === 5 }"
         >
           <span class="rate-label">简单</span>
           <span class="rate-interval">{{ intervalHints.easy }}</span>
@@ -219,6 +249,16 @@ ${props.questionText}
   display: flex;
   flex-direction: column;
   gap: 1.15rem;
+}
+
+.rerate-banner {
+  padding: 0.65rem 0.9rem;
+  border-radius: var(--radius-sm);
+  background: var(--warning-light);
+  border: 1px solid var(--warning-border);
+  color: var(--warning);
+  font-size: 0.84rem;
+  font-weight: 500;
 }
 
 .sheet-header {
@@ -481,6 +521,10 @@ ${props.questionText}
 
 .rate-btn:active {
   transform: scale(0.98);
+}
+
+.rate-btn.was-selected {
+  box-shadow: 0 0 0 2px var(--primary);
 }
 
 .rate-label {

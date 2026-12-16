@@ -5,6 +5,7 @@ import {
   type Question,
   type Progress,
   recordAttempt,
+  revertAttempt,
   toggleMastered,
   getDailyLimits,
   getTodayStudyStats,
@@ -38,7 +39,28 @@ const changeLevel = (lvl: LevelScope) => {
   setScope(lvl);
 };
 
-const relearningIds = ref<Set<string>>(new Set());
+interface ShortTermItem {
+  question: Question;
+  dueAt: number;
+}
+
+interface ReviewHistoryEntry {
+  question: Question;
+  userChoice: string;
+  isCorrect: boolean;
+  previousProgress: Progress | null;
+  logId: number;
+  chosenQuality: number;
+  wasFromShortTerm: boolean;
+  previousIndex: number;
+  previousShortTermQueue: ShortTermItem[];
+}
+
+const shortTermQueue = ref<ShortTermItem[]>([]);
+const historyStack = ref<ReviewHistoryEntry[]>([]);
+const isFromShortTerm = ref(false);
+const lastAnsweredId = ref<string | null>(null);
+const reRatingFrom = ref<number | null>(null);
 
 const loadForecast = async () => {
   const cutoff = getTodayReviewCutoff();
@@ -74,7 +96,9 @@ const loadForecast = async () => {
 const loadDueQuestions = async () => {
   isLoading.value = true;
   isLimitReached.value = false;
-  relearningIds.value = new Set();
+  shortTermQueue.value = [];
+  historyStack.value = [];
+  reRatingFrom.value = null;
 
   const limits = getDailyLimits();
   dailyReviewLimit.value = limits.dailyReviewLimit;
@@ -148,22 +172,50 @@ watch(currentScope, () => {
 });
 
 const setCurrentQuestion = async () => {
-  if (dueQuestions.value.length === 0 || currentIndex.value >= dueQuestions.value.length) {
-    currentQuestion.value = null;
-    await loadForecast();
-    return;
-  }
-
-  const selected = dueQuestions.value[currentIndex.value];
-  currentQuestion.value = selected;
-
-  const progress = await db.progress.get(selected.id);
-  currentProgress.value = progress || null;
-
   userChoice.value = '';
   isAnswered.value = false;
   isCorrect.value = false;
   showExplanation.value = false;
+  reRatingFrom.value = null;
+
+  // 1. 优先检查当轮短期重学队列中已到期的词条
+  if (shortTermQueue.value.length > 0) {
+    const now = Date.now();
+    const dueIdx = shortTermQueue.value.findIndex(
+      (item) =>
+        item.dueAt <= now &&
+        (shortTermQueue.value.length === 1 || item.question.id !== lastAnsweredId.value)
+    );
+    if (dueIdx !== -1) {
+      const [item] = shortTermQueue.value.splice(dueIdx, 1);
+      currentQuestion.value = item.question;
+      currentProgress.value = (await db.progress.get(item.question.id)) || null;
+      isFromShortTerm.value = true;
+      return;
+    }
+  }
+
+  // 2. 正常到期复习队列
+  if (dueQuestions.value.length > 0 && currentIndex.value < dueQuestions.value.length) {
+    const selected = dueQuestions.value[currentIndex.value];
+    currentQuestion.value = selected;
+    currentProgress.value = (await db.progress.get(selected.id)) || null;
+    isFromShortTerm.value = false;
+    return;
+  }
+
+  // 3. 主队列完成但短期队列仍有词条时，提前拉出巩固
+  if (shortTermQueue.value.length > 0) {
+    shortTermQueue.value.sort((a, b) => a.dueAt - b.dueAt);
+    const item = shortTermQueue.value.shift()!;
+    currentQuestion.value = item.question;
+    currentProgress.value = (await db.progress.get(item.question.id)) || null;
+    isFromShortTerm.value = true;
+    return;
+  }
+
+  currentQuestion.value = null;
+  await loadForecast();
 };
 
 const handleSelect = (option: string) => {
@@ -189,33 +241,67 @@ const handleToggleMaster = async () => {
 
 const handleRateDifficulty = async (quality: number) => {
   if (!currentQuestion.value) return;
-  const qId = currentQuestion.value.id;
+  const q = currentQuestion.value;
+  const prevSnapshot = currentProgress.value ? { ...currentProgress.value } : null;
+  const prevIndex = currentIndex.value;
+  const prevShortTerm = shortTermQueue.value.map((item) => ({ ...item }));
 
-  if (relearningIds.value.has(qId)) {
-    if (quality < 3) {
-      const wrongQuestion = dueQuestions.value[currentIndex.value];
-      dueQuestions.value.push(wrongQuestion);
-    } else {
-      relearningIds.value.delete(qId);
-    }
-  } else {
-    await recordAttempt(
-      qId,
-      userChoice.value,
-      isCorrect.value,
-      quality,
-      'review'
-    );
+  const { progress: updated, logId } = await recordAttempt(
+    q.id,
+    userChoice.value,
+    isCorrect.value,
+    quality,
+    'review'
+  );
 
-    if (quality < 3) {
-      relearningIds.value.add(qId);
-      const wrongQuestion = dueQuestions.value[currentIndex.value];
-      dueQuestions.value.push(wrongQuestion);
-    }
+  lastAnsweredId.value = q.id;
+  reviewedToday.value++;
+
+  if (!isFromShortTerm.value && dueQuestions.value[currentIndex.value]?.id === q.id) {
+    currentIndex.value++;
   }
 
-  currentIndex.value++;
+  shortTermQueue.value = shortTermQueue.value.filter((item) => item.question.id !== q.id);
+  if (updated.interval < 1) {
+    shortTermQueue.value.push({ question: q, dueAt: updated.nextReview });
+  }
+
+  historyStack.value = [
+    ...historyStack.value.slice(-19),
+    {
+      question: q,
+      userChoice: userChoice.value,
+      isCorrect: isCorrect.value,
+      previousProgress: prevSnapshot,
+      logId,
+      chosenQuality: quality,
+      wasFromShortTerm: isFromShortTerm.value,
+      previousIndex: prevIndex,
+      previousShortTermQueue: prevShortTerm,
+    },
+  ];
+
   await setCurrentQuestion();
+};
+
+const handleUndoPrevious = async () => {
+  if (historyStack.value.length === 0) return;
+  const snap = historyStack.value[historyStack.value.length - 1];
+  historyStack.value = historyStack.value.slice(0, -1);
+
+  const restored = await revertAttempt(snap.question.id, snap.previousProgress, snap.logId);
+  currentIndex.value = snap.previousIndex;
+  shortTermQueue.value = snap.previousShortTermQueue.map((item) => ({ ...item }));
+  reviewedToday.value = Math.max(0, reviewedToday.value - 1);
+
+  currentQuestion.value = snap.question;
+  currentProgress.value = restored;
+  isFromShortTerm.value = snap.wasFromShortTerm;
+  userChoice.value = snap.userChoice;
+  isCorrect.value = snap.isCorrect;
+  isAnswered.value = true;
+  showExplanation.value = true;
+  reRatingFrom.value = snap.chosenQuality;
 };
 
 onMounted(loadDueQuestions);
@@ -279,8 +365,11 @@ onMounted(loadDueQuestions);
         :mechanism="currentQuestion.mechanism"
         :progress="currentProgress"
         :isReviewMode="true"
+        :reRatingFrom="reRatingFrom"
+        :canUndo="historyStack.length > 0"
         @toggleMaster="handleToggleMaster"
         @rateDifficulty="handleRateDifficulty"
+        @undo="handleUndoPrevious"
       />
     </div>
 
