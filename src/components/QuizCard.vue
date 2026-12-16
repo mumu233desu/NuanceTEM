@@ -1,19 +1,37 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, ref, watch, nextTick } from 'vue';
 import type { Question } from '../db';
+import { VOCAB_MODE_OPTIONS, useVocabExerciseConfig, type VocabExerciseMode } from '../composables/useVocabExerciseConfig';
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   question: Question;
   userChoice: string;
   isAnswered: boolean;
-}>();
+  mode?: VocabExerciseMode;
+}>(), {
+  mode: 'cloze',
+});
 
 const emit = defineEmits<{
   (e: 'select', option: string): void;
 }>();
 
+const { autoPlayAudio } = useVocabExerciseConfig();
+
 const isPlayingAudio = ref(false);
+const spellingInput = ref('');
+const showSpellingHint = ref(false);
+const spellingInputEl = ref<HTMLInputElement | null>(null);
 let activeAudio: HTMLAudioElement | null = null;
+
+const modeLabel = computed(() => {
+  if (props.question.book_kind !== 'vocab') return '';
+  return VOCAB_MODE_OPTIONS.find((m) => m.id === props.mode)?.label || '';
+});
+
+const canShowAudioBeforeAnswer = computed(
+  () => props.mode === 'en_to_zh' || props.mode === 'flashcard' || props.mode === 'spelling'
+);
 
 const playPronunciation = () => {
   const url = props.question.audio_url;
@@ -34,6 +52,60 @@ const playPronunciation = () => {
   audio.play().catch(() => {
     isPlayingAudio.value = false;
   });
+};
+
+watch(
+  () => [props.question.id, props.mode] as const,
+  async () => {
+    spellingInput.value = '';
+    showSpellingHint.value = false;
+    if (props.mode === 'spelling' && !props.isAnswered) {
+      await nextTick();
+      spellingInputEl.value?.focus();
+    }
+    if (autoPlayAudio.value && props.question.audio_url && canShowAudioBeforeAnswer.value) {
+      playPronunciation();
+    }
+  },
+  { immediate: true }
+);
+
+const stripIpa = (text: string) => {
+  if (!text) return '';
+  return text.replace(/^\/[^/]+\/\s*/, '').trim();
+};
+
+const promptMeaning = computed(() => {
+  if (props.question.senses && props.question.senses.length > 0) {
+    return props.question.senses.join('；');
+  }
+  const raw = props.question.distractor_analysis?.[props.question.answer] || '';
+  return stripIpa(raw) || props.question.translation;
+});
+
+const optionLabelFor = (option: string) => {
+  if (props.mode === 'en_to_zh') {
+    const raw = props.question.distractor_analysis?.[option] || option;
+    return stripIpa(raw) || option;
+  }
+  return option;
+};
+
+const revealFlashcard = () => {
+  if (props.isAnswered) return;
+  emit('select', props.question.answer);
+};
+
+const submitSpelling = () => {
+  if (props.isAnswered) return;
+  const typed = spellingInput.value.trim();
+  const target = props.question.target_word.trim();
+  const ans = props.question.answer.trim();
+  if (typed && (typed.toLowerCase() === ans.toLowerCase() || typed.toLowerCase() === target.toLowerCase())) {
+    emit('select', props.question.answer);
+  } else {
+    emit('select', typed || '（未作答）');
+  }
 };
 
 // Replace ___ in question text with a styled blank element
@@ -63,9 +135,10 @@ const getOptionClass = (option: string) => {
   <div class="quiz-card" :class="{ 'has-explanation': isAnswered }">
     <div class="card-meta">
       <span class="badge badge-primary">{{ question.book_kind === 'vocab' ? '核心词库' : question.level }}</span>
-      <span v-if="question.ipa" class="ipa-pill">{{ question.ipa }}</span>
+      <span v-if="modeLabel" class="mode-pill">{{ modeLabel }}</span>
+      <span v-if="question.ipa && (mode !== 'zh_to_en' || isAnswered)" class="ipa-pill">{{ question.ipa }}</span>
       <button
-        v-if="question.audio_url && isAnswered"
+        v-if="question.audio_url && (isAnswered || canShowAudioBeforeAnswer)"
         type="button"
         class="audio-btn"
         :class="{ playing: isPlayingAudio }"
@@ -78,13 +151,58 @@ const getOptionClass = (option: string) => {
         </svg>
         <span>发音</span>
       </button>
-      <span v-else-if="!question.ipa" class="group-label">辨析组：{{ question.group_name }}</span>
+      <span v-else-if="!question.ipa && question.book_kind !== 'vocab'" class="group-label">辨析组：{{ question.group_name }}</span>
     </div>
 
-    <!-- Render formatted sentence with custom blank space styling -->
-    <div class="question-text" v-html="formattedQuestion"></div>
+    <!-- 1. 看英选义 / 闪卡自测：大号目标词 -->
+    <div v-if="mode === 'en_to_zh' || mode === 'flashcard'" class="word-prompt-block">
+      <div class="big-target-word">{{ question.target_word }}</div>
+      <p v-if="mode === 'flashcard' && !isAnswered" class="prompt-subhint">回想词义与用法，点击下方按钮或按 <kbd class="kbd-inline">Space</kbd> 查看解析</p>
+    </div>
 
-    <div class="options-grid" :class="{ answered: isAnswered }">
+    <!-- 2. 看义选词 / 拼写巩固：中文释义提示 -->
+    <div v-else-if="mode === 'zh_to_en' || mode === 'spelling'" class="meaning-prompt-block">
+      <div class="meaning-prompt-text">{{ promptMeaning }}</div>
+      <p v-if="mode === 'spelling' && showSpellingHint && !isAnswered" class="prompt-subhint">
+        首字母提示：<strong>{{ question.target_word.slice(0, 2) }}{{ '_'.repeat(Math.max(1, question.target_word.length - 2)) }}</strong>（共 {{ question.target_word.length }} 个字母）
+      </p>
+    </div>
+
+    <!-- 3. 默认例句完形 -->
+    <div v-else class="question-text" v-html="formattedQuestion"></div>
+
+    <!-- 闪卡模式翻转按钮 -->
+    <div v-if="mode === 'flashcard' && !isAnswered" class="flashcard-actions">
+      <button type="button" class="reveal-btn" @click="revealFlashcard">
+        查看释义与例句（Space）
+      </button>
+    </div>
+
+    <!-- 拼写模式输入框 -->
+    <div v-else-if="mode === 'spelling' && !isAnswered" class="spelling-box">
+      <input
+        ref="spellingInputEl"
+        v-model="spellingInput"
+        type="text"
+        class="spelling-input"
+        placeholder="输入英文单词，按 Enter 提交..."
+        autocomplete="off"
+        autocapitalize="off"
+        spellcheck="false"
+        @keydown.enter.prevent="submitSpelling"
+      />
+      <div class="spelling-actions">
+        <button type="button" class="hint-btn" @click="showSpellingHint = !showSpellingHint">
+          {{ showSpellingHint ? '隐藏提示' : '提示首字母' }}
+        </button>
+        <button type="button" class="submit-spelling-btn" @click="submitSpelling">
+          提交拼写
+        </button>
+      </div>
+    </div>
+
+    <!-- 四选一选项网格（cloze / en_to_zh / zh_to_en） -->
+    <div v-else-if="mode !== 'flashcard' && mode !== 'spelling'" class="options-grid" :class="{ answered: isAnswered, 'single-col': mode === 'en_to_zh' }">
       <button
         v-for="(option, index) in question.options"
         :key="option"
@@ -95,7 +213,7 @@ const getOptionClass = (option: string) => {
         :class="getOptionClass(option)"
       >
         <span class="option-index">{{ String.fromCharCode(65 + index) }}</span>
-        <span class="option-word">{{ option }}</span>
+        <span class="option-word">{{ optionLabelFor(option) }}</span>
 
         <!-- Icon indicating correct/incorrect state -->
         <span class="state-icon" v-if="isAnswered && (option === question.answer || userChoice === option)">
@@ -213,6 +331,124 @@ const getOptionClass = (option: string) => {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 0.75rem;
+}
+
+.options-grid.single-col {
+  grid-template-columns: 1fr;
+}
+
+.mode-pill {
+  font-size: 0.76rem;
+  font-weight: 700;
+  color: var(--primary);
+  background: var(--primary-light);
+  padding: 0.12rem 0.5rem;
+  border-radius: 999px;
+}
+
+.word-prompt-block,
+.meaning-prompt-block {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+  padding: 0.35rem 0;
+}
+
+.big-target-word {
+  font-family: var(--font-serif);
+  font-size: 2.1rem;
+  font-weight: 700;
+  color: var(--text-main);
+  letter-spacing: -0.01em;
+}
+
+.meaning-prompt-text {
+  font-size: 1.2rem;
+  font-weight: 600;
+  line-height: 1.65;
+  color: var(--text-main);
+}
+
+.prompt-subhint {
+  font-size: 0.88rem;
+  color: var(--text-muted);
+}
+
+.kbd-inline {
+  display: inline-block;
+  padding: 0.05rem 0.35rem;
+  border-radius: 4px;
+  font-size: 0.78rem;
+  font-weight: 700;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-color);
+}
+
+.flashcard-actions {
+  display: flex;
+}
+
+.reveal-btn {
+  width: 100%;
+  padding: 0.95rem 1.25rem;
+  border-radius: var(--radius-md);
+  background: var(--primary);
+  color: var(--text-on-primary);
+  font-weight: 700;
+  font-size: 1rem;
+  cursor: pointer;
+  transition: filter 0.15s ease;
+}
+
+.reveal-btn:hover {
+  filter: brightness(0.95);
+}
+
+.spelling-box {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.spelling-input {
+  width: 100%;
+  padding: 0.85rem 1rem;
+  border-radius: var(--radius-md);
+  border: 1.5px solid var(--border-strong);
+  background: var(--bg-app);
+  color: var(--text-main);
+  font-size: 1.12rem;
+  font-family: var(--font-sans);
+  outline: none;
+}
+
+.spelling-input:focus {
+  border-color: var(--primary);
+}
+
+.spelling-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.65rem;
+}
+
+.hint-btn {
+  padding: 0.55rem 0.95rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-color);
+  background: var(--bg-subtle);
+  color: var(--text-muted);
+  font-weight: 600;
+  font-size: 0.88rem;
+}
+
+.submit-spelling-btn {
+  padding: 0.55rem 1.25rem;
+  border-radius: var(--radius-sm);
+  background: var(--primary);
+  color: var(--text-on-primary);
+  font-weight: 700;
+  font-size: 0.92rem;
 }
 
 @media (max-width: 339px) {

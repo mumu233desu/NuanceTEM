@@ -14,13 +14,16 @@ import {
 import { useScope, type LevelScope } from '../composables/useScope';
 import { availableBooks } from '../db/loader';
 import { prefetchVocabQueue } from '../db/dictPrefetch';
+import { useVocabExerciseConfig, type VocabExerciseMode } from '../composables/useVocabExerciseConfig';
 import QuizCard from '../components/QuizCard.vue';
 import ExplanationSheet from '../components/ExplanationSheet.vue';
 
 const { currentScope, setScope } = useScope();
+const { pickVocabMode } = useVocabExerciseConfig();
 
 const dueQuestions = ref<Question[]>([]);
 const currentQuestion = ref<Question | null>(null);
+const currentExerciseMode = ref<VocabExerciseMode>('cloze');
 const currentProgress = ref<Progress | null>(null);
 const currentIndex = ref(0);
 const userChoice = ref('');
@@ -205,6 +208,7 @@ const setCurrentQuestion = async () => {
     if (dueIdx !== -1) {
       const [item] = shortTermQueue.value.splice(dueIdx, 1);
       currentQuestion.value = item.question;
+      currentExerciseMode.value = pickVocabMode(item.question);
       currentProgress.value = (await db.progress.get(item.question.id)) || null;
       isFromShortTerm.value = true;
       return;
@@ -215,6 +219,7 @@ const setCurrentQuestion = async () => {
   if (dueQuestions.value.length > 0 && currentIndex.value < dueQuestions.value.length) {
     const selected = dueQuestions.value[currentIndex.value];
     currentQuestion.value = selected;
+    currentExerciseMode.value = pickVocabMode(selected);
     currentProgress.value = (await db.progress.get(selected.id)) || null;
     isFromShortTerm.value = false;
     return;
@@ -335,6 +340,14 @@ const onKeydown = (e: KeyboardEvent) => {
   if (!currentQuestion.value) return;
 
   if (!isAnswered.value) {
+    if (currentExerciseMode.value === 'flashcard' && e.code === 'Space') {
+      e.preventDefault();
+      handleSelect(currentQuestion.value.answer);
+      return;
+    }
+    if (currentExerciseMode.value === 'flashcard' || currentExerciseMode.value === 'spelling') {
+      return;
+    }
     const idxMap: Record<string, number> = { '1': 0, '2': 1, '3': 2, '4': 3, a: 0, b: 1, c: 2, d: 3 };
     if (key in idxMap) {
       const opt = currentQuestion.value.options[idxMap[key]];
@@ -419,6 +432,7 @@ onUnmounted(() => {
         :question="currentQuestion"
         :userChoice="userChoice"
         :isAnswered="isAnswered"
+        :mode="currentExerciseMode"
         @select="handleSelect"
       />
 

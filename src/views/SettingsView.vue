@@ -5,6 +5,7 @@ import { getQuestionBankStats, forceReloadQuestions } from '../db/loader';
 import { useAuth } from '../composables/useAuth';
 import { useSync } from '../composables/useSync';
 import { useTheme } from '../composables/useTheme';
+import { useVocabExerciseConfig, VOCAB_MODE_OPTIONS } from '../composables/useVocabExerciseConfig';
 
 const emit = defineEmits<{
   (e: 'open-auth'): void;
@@ -88,6 +89,7 @@ const dailyNewLimit = ref(initialLimits.dailyNewLimit);
 const dailyReviewLimit = ref(initialLimits.dailyReviewLimit);
 
 const { themePreference: currentTheme, setTheme } = useTheme();
+const { selectedVocabModes, autoPlayAudio, toggleVocabMode } = useVocabExerciseConfig();
 
 watch(dailyNewLimit, (newVal) => {
   const clamped = Math.min(200, Math.max(1, Number(newVal) || 20));
@@ -318,6 +320,36 @@ const handleResetAll = async () => {
         </div>
       </div>
 
+      <!-- Vocab Exercise Modes -->
+      <div class="settings-card glass-card">
+        <h3>词库考察题型与发音</h3>
+        <p class="description">
+          针对「核心词库」等常规单词书自由勾选出题形式（多选时随机混合，至少保留 1 项；TEM-4 / TEM-8 仍保持语境辨析）。
+        </p>
+
+        <div class="vocab-modes-grid">
+          <button
+            v-for="m in VOCAB_MODE_OPTIONS"
+            :key="m.id"
+            type="button"
+            class="vocab-mode-card"
+            :class="{ active: selectedVocabModes.includes(m.id) }"
+            @click="toggleVocabMode(m.id)"
+          >
+            <div class="vocab-mode-top">
+              <span class="vocab-mode-title">{{ m.label }}</span>
+              <span class="vocab-mode-check">{{ selectedVocabModes.includes(m.id) ? '已启用' : '未启用' }}</span>
+            </div>
+            <span class="vocab-mode-desc">{{ m.desc }}</span>
+          </button>
+        </div>
+
+        <label class="auto-audio-row">
+          <input type="checkbox" v-model="autoPlayAudio" />
+          <span>切到新词时自动播放美式发音（看英选义 / 闪卡 / 拼写模式生效）</span>
+        </label>
+      </div>
+
       <!-- Appearance / Theme Preferences -->
       <div class="settings-card glass-card">
         <h3>外观与主题</h3>
@@ -535,6 +567,82 @@ const handleResetAll = async () => {
 .description {
   font-size: 0.95rem;
   color: var(--text-muted);
+}
+
+.vocab-modes-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  gap: 0.75rem;
+  width: 100%;
+}
+
+.vocab-mode-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.3rem;
+  padding: 0.85rem 1rem;
+  border-radius: var(--radius-md);
+  border: 1.5px solid var(--border-color);
+  background: var(--bg-app);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.vocab-mode-card.active {
+  border-color: var(--primary);
+  background: var(--primary-light);
+}
+
+.vocab-mode-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  width: 100%;
+  gap: 0.5rem;
+}
+
+.vocab-mode-title {
+  font-weight: 700;
+  font-size: 0.96rem;
+  color: var(--text-main);
+}
+
+.vocab-mode-card.active .vocab-mode-title {
+  color: var(--primary);
+}
+
+.vocab-mode-check {
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: var(--text-muted);
+}
+
+.vocab-mode-card.active .vocab-mode-check {
+  color: var(--primary);
+}
+
+.vocab-mode-desc {
+  font-size: 0.82rem;
+  color: var(--text-muted);
+  line-height: 1.4;
+}
+
+.auto-audio-row {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  font-size: 0.92rem;
+  font-weight: 500;
+  color: var(--text-main);
+  cursor: pointer;
+}
+
+.auto-audio-row input {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--primary);
 }
 
 .backup-actions {

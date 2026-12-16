@@ -17,12 +17,19 @@ import {
 import { useScope, type LevelScope } from '../composables/useScope';
 import { availableBooks } from '../db/loader';
 import { prefetchVocabQueue } from '../db/dictPrefetch';
+import {
+  useVocabExerciseConfig,
+  VOCAB_MODE_OPTIONS,
+  type VocabExerciseMode,
+} from '../composables/useVocabExerciseConfig';
 import QuizCard from '../components/QuizCard.vue';
 import ExplanationSheet from '../components/ExplanationSheet.vue';
 
 const { currentScope, setScope } = useScope();
+const { selectedVocabModes, toggleVocabMode, pickVocabMode } = useVocabExerciseConfig();
 
 const currentQuestion = ref<Question | null>(null);
+const currentExerciseMode = ref<VocabExerciseMode>('cloze');
 const currentProgress = ref<Progress | null>(null);
 const userChoice = ref('');
 const isAnswered = ref(false);
@@ -117,6 +124,7 @@ const applyEnrichPatch = (id: string, patch: Partial<Question>) => {
 
 const presentQuestion = (q: Question, prog: Progress | null, fromShortTerm: boolean) => {
   currentQuestion.value = q;
+  currentExerciseMode.value = pickVocabMode(q);
   currentProgress.value = prog || createDefaultProgress(q.id);
   isFromShortTerm.value = fromShortTerm;
   void prefetchVocabQueue([q], applyEnrichPatch, 1);
@@ -327,6 +335,14 @@ const onKeydown = (e: KeyboardEvent) => {
   if (!currentQuestion.value) return;
 
   if (!isAnswered.value) {
+    if (currentExerciseMode.value === 'flashcard' && e.code === 'Space') {
+      e.preventDefault();
+      handleSelect(currentQuestion.value.answer);
+      return;
+    }
+    if (currentExerciseMode.value === 'flashcard' || currentExerciseMode.value === 'spelling') {
+      return;
+    }
     const idxMap: Record<string, number> = { '1': 0, '2': 1, '3': 2, '4': 3, a: 0, b: 1, c: 2, d: 3 };
     if (key in idxMap) {
       const opt = currentQuestion.value.options[idxMap[key]];
@@ -433,6 +449,20 @@ onUnmounted(() => {
           >{{ v.label }}</button>
         </div>
       </div>
+      <div v-else class="mech-tabs-bar">
+        <span class="mech-tabs-label">考察题型：</span>
+        <div class="mech-tabs">
+          <button
+            v-for="m in VOCAB_MODE_OPTIONS"
+            :key="m.id"
+            type="button"
+            class="mech-tab-btn"
+            :class="{ active: selectedVocabModes.includes(m.id) }"
+            :title="m.desc"
+            @click="toggleVocabMode(m.id)"
+          >{{ m.label }}</button>
+        </div>
+      </div>
     </div>
 
     <div v-if="currentQuestion" class="quiz-container">
@@ -440,6 +470,7 @@ onUnmounted(() => {
         :question="currentQuestion"
         :userChoice="userChoice"
         :isAnswered="isAnswered"
+        :mode="currentExerciseMode"
         @select="handleSelect"
       />
 
