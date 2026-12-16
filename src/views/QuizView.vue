@@ -16,6 +16,7 @@ import {
 } from '../db';
 import { useScope, type LevelScope } from '../composables/useScope';
 import { availableBooks } from '../db/loader';
+import { prefetchVocabQueue } from '../db/dictPrefetch';
 import QuizCard from '../components/QuizCard.vue';
 import ExplanationSheet from '../components/ExplanationSheet.vue';
 
@@ -108,10 +109,17 @@ const addExtraQuota = () => {
   loadNextQuestion();
 };
 
+const applyEnrichPatch = (id: string, patch: Partial<Question>) => {
+  if (currentQuestion.value?.id === id) {
+    currentQuestion.value = { ...currentQuestion.value, ...patch };
+  }
+};
+
 const presentQuestion = (q: Question, prog: Progress | null, fromShortTerm: boolean) => {
   currentQuestion.value = q;
   currentProgress.value = prog || createDefaultProgress(q.id);
   isFromShortTerm.value = fromShortTerm;
+  void prefetchVocabQueue([q], applyEnrichPatch, 1);
 };
 
 const loadNextQuestion = async () => {
@@ -195,6 +203,11 @@ const loadNextQuestion = async () => {
       }
       const randomIndex = Math.floor(Math.random() * candidates.length);
       picked = candidates[randomIndex];
+      void prefetchVocabQueue(
+        candidates.filter((c) => c.id !== picked!.id).slice(0, 10),
+        applyEnrichPatch,
+        10
+      );
     }
   }
 

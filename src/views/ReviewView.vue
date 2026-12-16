@@ -13,6 +13,7 @@ import {
 } from '../db';
 import { useScope, type LevelScope } from '../composables/useScope';
 import { availableBooks } from '../db/loader';
+import { prefetchVocabQueue } from '../db/dictPrefetch';
 import QuizCard from '../components/QuizCard.vue';
 import ExplanationSheet from '../components/ExplanationSheet.vue';
 
@@ -161,6 +162,20 @@ const loadDueQuestions = async () => {
   currentIndex.value = 0;
   await setCurrentQuestion();
   isLoading.value = false;
+
+  void prefetchVocabQueue(
+    dueQuestions.value,
+    (id, patch) => {
+      const idx = dueQuestions.value.findIndex((q) => q.id === id);
+      if (idx !== -1) {
+        dueQuestions.value[idx] = { ...dueQuestions.value[idx], ...patch };
+      }
+      if (currentQuestion.value?.id === id) {
+        currentQuestion.value = { ...currentQuestion.value, ...patch };
+      }
+    },
+    25
+  );
 };
 
 const addExtraReviewQuota = () => {

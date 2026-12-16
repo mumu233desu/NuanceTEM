@@ -1,6 +1,9 @@
 import json
 import os
 import re
+import sys
+
+sys.stdout.reconfigure(encoding="utf-8")
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 VOCAB = os.path.join(ROOT, "public", "data", "vocab", "core_vocab.json")
