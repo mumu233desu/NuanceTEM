@@ -38,8 +38,9 @@ const getOptionClass = (option: string) => {
 <template>
   <div class="quiz-card" :class="{ 'has-explanation': isAnswered }">
     <div class="card-meta">
-      <span class="badge badge-primary">{{ question.level }}</span>
-      <span class="group-label">辨析组：{{ question.group_name }}</span>
+      <span class="badge badge-primary">{{ question.book_kind === 'vocab' ? '核心词库' : question.level }}</span>
+      <span v-if="question.ipa" class="ipa-pill">{{ question.ipa }}</span>
+      <span v-else class="group-label">辨析组：{{ question.group_name }}</span>
     </div>
 
     <!-- Render formatted sentence with custom blank space styling -->
@@ -104,6 +105,15 @@ const getOptionClass = (option: string) => {
   font-size: 0.84rem;
   color: var(--text-muted);
   font-weight: 500;
+}
+
+.ipa-pill {
+  font-size: 0.85rem;
+  color: var(--text-muted);
+  font-family: var(--font-sans);
+  background: var(--bg-subtle);
+  padding: 0.12rem 0.5rem;
+  border-radius: 6px;
 }
 
 .question-text {

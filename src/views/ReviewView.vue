@@ -12,6 +12,7 @@ import {
   getTodayReviewCutoff,
 } from '../db';
 import { useScope, type LevelScope } from '../composables/useScope';
+import { availableBooks } from '../db/loader';
 import QuizCard from '../components/QuizCard.vue';
 import ExplanationSheet from '../components/ExplanationSheet.vue';
 
@@ -362,21 +363,28 @@ onUnmounted(() => {
         <div>
           <h2>智能复习</h2>
           <p v-if="dueQuestions.length > 0">
-            {{ currentScope === 'ALL' ? '综合题库' : currentScope + ' 专项' }} 今日剩余 <span class="highlight">{{ Math.max(0, dueQuestions.length - currentIndex) }}</span> 道到期题目待复习。
+            {{ currentScope === 'ALL' ? '综合题库' : (availableBooks.find(b => b.id === currentScope)?.label || currentScope) + ' 专项' }} 今日剩余 <span class="highlight">{{ Math.max(0, dueQuestions.length - currentIndex) }}</span> 道到期题目待复习。
           </p>
           <p v-else>
-            {{ currentScope === 'ALL' ? '综合题库' : currentScope + ' 专项' }} 当前暂无到期复习任务。
+            {{ currentScope === 'ALL' ? '综合题库' : (availableBooks.find(b => b.id === currentScope)?.label || currentScope) + ' 专项' }} 当前暂无到期复习任务。
           </p>
         </div>
         <div class="level-tabs">
-          <button 
-            v-for="lvl in ['ALL', 'TEM-4', 'TEM-8']" 
-            :key="lvl"
-            class="level-tab-btn" 
-            :class="{ active: currentScope === lvl }"
-            @click="changeLevel(lvl as LevelScope)"
+          <button
+            class="level-tab-btn"
+            :class="{ active: currentScope === 'ALL' }"
+            @click="changeLevel('ALL')"
           >
-            {{ lvl === 'ALL' ? '综合' : lvl }}
+            综合
+          </button>
+          <button
+            v-for="book in availableBooks"
+            :key="book.id"
+            class="level-tab-btn"
+            :class="{ active: currentScope === book.id }"
+            @click="changeLevel(book.id as LevelScope)"
+          >
+            {{ book.label }}
           </button>
         </div>
       </div>
@@ -411,6 +419,8 @@ onUnmounted(() => {
         :optionsList="currentQuestion.options"
         :taxonomyNotes="currentQuestion.taxonomy_notes"
         :mechanism="currentQuestion.mechanism"
+        :enDefinitions="currentQuestion.en_definitions"
+        :phrases="currentQuestion.phrases"
         :progress="currentProgress"
         :isReviewMode="true"
         :reRatingFrom="reRatingFrom"

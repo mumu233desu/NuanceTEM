@@ -21,12 +21,16 @@ const props = withDefaults(defineProps<{
   isPracticeMode?: boolean;
   reRatingFrom?: number | null;
   canUndo?: boolean;
+  enDefinitions?: { pos: string; def: string }[];
+  phrases?: string[];
 }>(), {
   progress: null,
   isReviewMode: false,
   isPracticeMode: false,
   reRatingFrom: null,
   canUndo: false,
+  enDefinitions: () => [],
+  phrases: () => [],
 });
 
 const emit = defineEmits<{
@@ -167,6 +171,19 @@ ${props.questionText}
       <p v-if="taxonomyNotes" class="taxonomy-note-line">
         <span class="inline-label">要点</span>
         <span>{{ taxonomyNotes }}</span>
+      </p>
+      <div v-if="enDefinitions && enDefinitions.length" class="en-def-block">
+        <span class="inline-label">英解</span>
+        <div class="en-def-items">
+          <p v-for="(item, idx) in enDefinitions.slice(0, 3)" :key="idx" class="en-def-line">
+            <span v-if="item.pos" class="en-pos">{{ item.pos }}</span>
+            <span>{{ item.def }}</span>
+          </p>
+        </div>
+      </div>
+      <p v-if="phrases && phrases.length" class="taxonomy-note-line">
+        <span class="inline-label">短语</span>
+        <span>{{ phrases.join(' · ') }}</span>
       </p>
     </div>
 
@@ -378,6 +395,32 @@ ${props.questionText}
 .taxonomy-note-line {
   color: var(--text-muted);
   font-size: 0.9rem;
+}
+
+.en-def-block {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.6rem;
+  margin-top: 0.15rem;
+}
+
+.en-def-items {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.en-def-line {
+  font-size: 0.9rem;
+  line-height: 1.5;
+  color: var(--text-main);
+}
+
+.en-pos {
+  font-style: italic;
+  color: var(--primary);
+  font-weight: 600;
+  margin-right: 0.4rem;
 }
 
 .inline-label {

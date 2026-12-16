@@ -11,6 +11,7 @@ const AuthModal = defineAsyncComponent(() => import('./components/AuthModal.vue'
 import { useAuth } from './composables/useAuth';
 import { useSync } from './composables/useSync';
 import { useScope } from './composables/useScope';
+import { availableBooks } from './db/loader';
 import { useTheme } from './composables/useTheme';
 
 const { user, isAuthenticated, logout, refreshProfile } = useAuth();
@@ -84,7 +85,7 @@ onMounted(initApp);
         <div class="logo-icon">豆</div>
         <div class="logo-titles">
           <div class="logo-text">豆英语</div>
-          <div class="logo-sub">NuanceTEM · {{ currentScope === 'ALL' ? '综合' : currentScope }}</div>
+          <div class="logo-sub">NuanceTEM · {{ currentScope === 'ALL' ? '综合' : (availableBooks.find(b => b.id === currentScope)?.label || currentScope) }}</div>
         </div>
       </div>
 
@@ -221,7 +222,7 @@ onMounted(initApp);
         <div class="logo-icon-sm" aria-hidden="true">豆</div>
         <div class="mobile-brand-text">
           <span class="mobile-brand-title">NuanceTEM</span>
-          <span class="mobile-brand-scope">{{ currentScope === 'ALL' ? '综合' : currentScope }}</span>
+          <span class="mobile-brand-scope">{{ currentScope === 'ALL' ? '综合' : (availableBooks.find(b => b.id === currentScope)?.label || currentScope) }}</span>
         </div>
       </div>
       <div class="mobile-top-actions">

@@ -1,13 +1,11 @@
 import { ref, watch } from 'vue';
 
-export type LevelScope = 'ALL' | 'TEM-4' | 'TEM-8';
+export type LevelScope = string;
 
 const SCOPE_STORAGE_KEY = 'nuancetem_active_scope';
 
-const savedScope = (localStorage.getItem(SCOPE_STORAGE_KEY) as LevelScope) || 'ALL';
-const currentScope = ref<LevelScope>(
-  ['ALL', 'TEM-4', 'TEM-8'].includes(savedScope) ? savedScope : 'ALL'
-);
+const savedScope = localStorage.getItem(SCOPE_STORAGE_KEY) || 'ALL';
+const currentScope = ref<LevelScope>(savedScope);
 
 watch(currentScope, (newScope) => {
   localStorage.setItem(SCOPE_STORAGE_KEY, newScope);

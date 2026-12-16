@@ -2,6 +2,7 @@
 import { ref, onMounted, computed, watch, onUnmounted } from 'vue';
 import { db, type Question, toggleMastered, createDefaultProgress, TAXONOMY_FIELDS, TAXONOMY_MECHANISMS } from '../db';
 import { useScope, type LevelScope } from '../composables/useScope';
+import { availableBooks } from '../db/loader';
 
 interface QuestionWithProgress extends Question {
   status: 'new' | 'learning' | 'mastered';
@@ -152,10 +153,9 @@ onUnmounted(() => {
       </div>
       
       <div class="select-wrapper">
-        <select v-model="levelFilter" class="status-select" aria-label="学段筛选">
-          <option value="all">所有学段 (专四 & 专八)</option>
-          <option value="TEM-4">专四 (TEM-4)</option>
-          <option value="TEM-8">专八 (TEM-8)</option>
+        <select v-model="levelFilter" class="status-select" aria-label="词书筛选">
+          <option value="all">全部词书</option>
+          <option v-for="book in availableBooks" :key="book.id" :value="book.id">{{ book.label }}</option>
         </select>
       </div>
 

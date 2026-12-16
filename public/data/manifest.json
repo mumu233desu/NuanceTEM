@@ -1,6 +1,15 @@
 {
-  "version": "2026.11.20",
-  "updated_at": 1795132800000,
+  "version": "2026.12.16",
+  "updated_at": 1797396542000,
+  "vocab_books": [
+    {
+      "id": "CORE-VOCAB",
+      "label": "核心词库",
+      "kind": "vocab",
+      "path": "vocab/core_vocab.json",
+      "count": 2701
+    }
+  ],
   "packages": {
     "tem4": {
       "collocation": {

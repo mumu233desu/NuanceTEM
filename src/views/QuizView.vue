@@ -15,6 +15,7 @@ import {
   TAXONOMY_MECHANISMS,
 } from '../db';
 import { useScope, type LevelScope } from '../composables/useScope';
+import { availableBooks } from '../db/loader';
 import QuizCard from '../components/QuizCard.vue';
 import ExplanationSheet from '../components/ExplanationSheet.vue';
 
@@ -81,7 +82,14 @@ const changeLevel = (lvl: LevelScope) => {
   }
 };
 
+const isVocabBookScope = computed(
+  () => availableBooks.value.find((b) => b.id === currentScope.value)?.kind === 'vocab'
+);
+
 watch(currentScope, () => {
+  if (isVocabBookScope.value) {
+    currentMechFilter.value = 'ALL';
+  }
   recentQuestionIds.value = [];
   loadNextQuestion();
 });
@@ -366,14 +374,22 @@ onUnmounted(() => {
           </button>
           <div class="level-tabs">
             <button
-              v-for="lvl in ['ALL', 'TEM-4', 'TEM-8']"
-              :key="lvl"
               type="button"
               class="level-tab-btn"
-              :class="{ active: currentScope === lvl }"
-              @click="changeLevel(lvl as LevelScope)"
+              :class="{ active: currentScope === 'ALL' }"
+              @click="changeLevel('ALL')"
             >
-              {{ lvl === 'ALL' ? '综合' : lvl }}
+              综合
+            </button>
+            <button
+              v-for="book in availableBooks"
+              :key="book.id"
+              type="button"
+              class="level-tab-btn"
+              :class="{ active: currentScope === book.id }"
+              @click="changeLevel(book.id as LevelScope)"
+            >
+              {{ book.label }}
             </button>
           </div>
         </div>
@@ -384,8 +400,8 @@ onUnmounted(() => {
         <div class="mini-progress-fill" :style="{ width: `${newProgressPercent}%` }"></div>
       </div>
 
-      <!-- 考点机制专项突破栏 -->
-      <div class="mech-tabs-bar">
+      <!-- 考点机制专项突破栏（仅辨析题库显示） -->
+      <div v-if="!isVocabBookScope" class="mech-tabs-bar">
         <span class="mech-tabs-label">专项筛选：</span>
         <div class="mech-tabs">
           <button
@@ -426,6 +442,8 @@ onUnmounted(() => {
         :optionsList="currentQuestion.options"
         :taxonomyNotes="currentQuestion.taxonomy_notes"
         :mechanism="currentQuestion.mechanism"
+        :enDefinitions="currentQuestion.en_definitions"
+        :phrases="currentQuestion.phrases"
         :progress="currentProgress"
         :isReviewMode="false"
         :isPracticeMode="isPracticeMode"

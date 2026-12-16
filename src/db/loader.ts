@@ -1,3 +1,4 @@
+import { ref } from 'vue';
 import { db, createDefaultProgress, type Question, type Progress, type StudyLog } from './index';
 
 interface PackageInfo {
@@ -6,9 +7,18 @@ interface PackageInfo {
   label: string;
 }
 
+export interface VocabBookMeta {
+  id: string;
+  label: string;
+  kind: 'nuance' | 'vocab';
+  path?: string;
+  count?: number;
+}
+
 interface Manifest {
   version: string;
   updated_at: number;
+  vocab_books?: VocabBookMeta[];
   packages: {
     tem4: Record<string, PackageInfo | number>;
     tem8: Record<string, PackageInfo | number>;
@@ -16,6 +26,28 @@ interface Manifest {
 }
 
 export const MANIFEST_VERSION_KEY = 'nuancetem_manifest_version';
+const BOOKS_STORAGE_KEY = 'nuancetem_manifest_books';
+
+const DEFAULT_BOOKS: VocabBookMeta[] = [
+  { id: 'TEM-4', label: 'TEM-4', kind: 'nuance' },
+  { id: 'TEM-8', label: 'TEM-8', kind: 'nuance' },
+  { id: 'CORE-VOCAB', label: '核心词库', kind: 'vocab' },
+];
+
+function loadCachedBooks(): VocabBookMeta[] {
+  try {
+    const raw = localStorage.getItem(BOOKS_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+    }
+  } catch {
+    // ignore
+  }
+  return DEFAULT_BOOKS;
+}
+
+export const availableBooks = ref<VocabBookMeta[]>(loadCachedBooks());
 
 export async function loadQuestionsFromManifest(forceReload = false): Promise<Question[]> {
   try {
@@ -33,6 +65,14 @@ export async function loadQuestionsFromManifest(forceReload = false): Promise<Qu
     const localVersion = localStorage.getItem(MANIFEST_VERSION_KEY);
     const existingCount = await db.questions.count();
 
+    const booksList: VocabBookMeta[] = [
+      { id: 'TEM-4', label: 'TEM-4', kind: 'nuance' },
+      { id: 'TEM-8', label: 'TEM-8', kind: 'nuance' },
+      ...(manifest.vocab_books || []),
+    ];
+    availableBooks.value = booksList;
+    localStorage.setItem(BOOKS_STORAGE_KEY, JSON.stringify(booksList));
+
     // 2. 直接比对本地与云端版本号：版本一致且本地有数据时，直接秒开本地缓存
     if (!forceReload && localVersion === cloudVersion && existingCount > 0) {
       console.log(`[Loader] Question bank version (${cloudVersion}) is up to date (${existingCount} items). Skipping download.`);
@@ -41,7 +81,7 @@ export async function loadQuestionsFromManifest(forceReload = false): Promise<Qu
 
     console.log(`[Loader] Updating question bank: local (${localVersion || 'none'}) -> cloud (${cloudVersion})...`);
 
-    // 3. 收集所有题包路径
+    // 3. 收集所有题包与词书路径
     const packagePaths: string[] = [];
     for (const scope of ['tem4', 'tem8'] as const) {
       const scopePackages = manifest.packages[scope];
@@ -51,6 +91,11 @@ export async function loadQuestionsFromManifest(forceReload = false): Promise<Qu
             packagePaths.push(info.path);
           }
         }
+      }
+    }
+    for (const book of manifest.vocab_books || []) {
+      if (book.path) {
+        packagePaths.push(book.path);
       }
     }
 
@@ -145,13 +190,22 @@ export async function getQuestionBankStats(): Promise<{
   total: number;
   tem4: number;
   tem8: number;
+  byLevel: Record<string, number>;
   version: string;
 }> {
-  const total = await db.questions.count();
-  const tem4 = await db.questions.where('level').equals('TEM-4').count();
-  const tem8 = await db.questions.where('level').equals('TEM-8').count();
+  const all = await db.questions.toArray();
+  const byLevel: Record<string, number> = {};
+  for (const q of all) {
+    byLevel[q.level] = (byLevel[q.level] || 0) + 1;
+  }
   const version = localStorage.getItem(MANIFEST_VERSION_KEY) || '未同步';
-  return { total, tem4, tem8, version };
+  return {
+    total: all.length,
+    tem4: byLevel['TEM-4'] || 0,
+    tem8: byLevel['TEM-8'] || 0,
+    byLevel,
+    version,
+  };
 }
 
 // 老用户数据无损迁移（包含 progress 表、questions 表清理与 logs 表迁移）

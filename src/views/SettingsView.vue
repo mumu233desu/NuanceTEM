@@ -35,6 +35,7 @@ const questionStats = ref({
   total: 0,
   tem4: 0,
   tem8: 0,
+  byLevel: {} as Record<string, number>,
   version: '检测中...'
 });
 const isSyncingQuestions = ref(false);
@@ -440,7 +441,7 @@ const handleResetAll = async () => {
           <div class="bank-stats-box">
             <div class="bank-stats-row">
               <span>本地题库状态:</span>
-              <strong>总计 {{ questionStats.total }} 题 (TEM-4: {{ questionStats.tem4 }} · TEM-8: {{ questionStats.tem8 }})</strong>
+              <strong>总计 {{ questionStats.total }} 题 (TEM-4: {{ questionStats.tem4 }} · TEM-8: {{ questionStats.tem8 }} · 核心词库: {{ questionStats.byLevel['CORE-VOCAB'] || 0 }})</strong>
               <span v-if="cloudVersion && questionStats.version !== cloudVersion" class="badge-outdated">
                 发现新版本
               </span>

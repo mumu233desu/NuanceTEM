@@ -2,6 +2,7 @@
 import { ref, computed, onMounted, watch } from 'vue';
 import { db, getDailyLimits, getTodayStudyStats, getTodayReviewCutoff } from '../db';
 import { useScope, type LevelScope } from '../composables/useScope';
+import { availableBooks } from '../db/loader';
 
 const emit = defineEmits<{
   (e: 'navigate', view: string): void;
@@ -102,19 +103,27 @@ onMounted(loadStats);
       <div class="dash-title-group">
         <h1>学习概览</h1>
         <p class="dash-subtitle">
-          {{ currentScope === 'ALL' ? '专四 & 专八综合题库' : currentScope + ' 专项词库' }} · FSRS 记忆曲线调度
+          {{ currentScope === 'ALL' ? '全部词书综合题库' : (availableBooks.find(b => b.id === currentScope)?.label || currentScope) + ' 专项词库' }} · FSRS 记忆曲线调度
         </p>
       </div>
-      <div class="level-tabs" role="tablist" aria-label="学段切换">
+      <div class="level-tabs" role="tablist" aria-label="词书切换">
         <button
-          v-for="lvl in ['ALL', 'TEM-4', 'TEM-8']"
-          :key="lvl"
           type="button"
           class="level-tab-btn"
-          :class="{ active: currentScope === lvl }"
-          @click="setScope(lvl as LevelScope)"
+          :class="{ active: currentScope === 'ALL' }"
+          @click="setScope('ALL')"
         >
-          {{ lvl === 'ALL' ? '综合' : lvl }}
+          综合
+        </button>
+        <button
+          v-for="book in availableBooks"
+          :key="book.id"
+          type="button"
+          class="level-tab-btn"
+          :class="{ active: currentScope === book.id }"
+          @click="setScope(book.id as LevelScope)"
+        >
+          {{ book.label }}
         </button>
       </div>
     </div>
