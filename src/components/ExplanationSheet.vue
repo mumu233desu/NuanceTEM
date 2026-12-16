@@ -23,6 +23,11 @@ const props = withDefaults(defineProps<{
   canUndo?: boolean;
   enDefinitions?: { pos: string; def: string }[];
   phrases?: string[];
+  examples?: string[];
+  synonyms?: string[];
+  antonyms?: string[];
+  etymology?: string;
+  synsNote?: string;
 }>(), {
   progress: null,
   isReviewMode: false,
@@ -31,6 +36,11 @@ const props = withDefaults(defineProps<{
   canUndo: false,
   enDefinitions: () => [],
   phrases: () => [],
+  examples: () => [],
+  synonyms: () => [],
+  antonyms: () => [],
+  etymology: '',
+  synsNote: '',
 });
 
 const emit = defineEmits<{
@@ -181,9 +191,33 @@ ${props.questionText}
           </p>
         </div>
       </div>
+      <div v-if="examples && examples.length" class="en-def-block">
+        <span class="inline-label">例句</span>
+        <div class="en-def-items">
+          <p v-for="(ex, idx) in examples.slice(0, 2)" :key="idx" class="en-def-line example-line">
+            {{ ex }}
+          </p>
+        </div>
+      </div>
+      <p v-if="synonyms && synonyms.length" class="taxonomy-note-line">
+        <span class="inline-label">同义</span>
+        <span>{{ synonyms.join(' · ') }}</span>
+      </p>
+      <p v-if="antonyms && antonyms.length" class="taxonomy-note-line">
+        <span class="inline-label">反义</span>
+        <span>{{ antonyms.join(' · ') }}</span>
+      </p>
       <p v-if="phrases && phrases.length" class="taxonomy-note-line">
         <span class="inline-label">短语</span>
         <span>{{ phrases.join(' · ') }}</span>
+      </p>
+      <p v-if="synsNote" class="taxonomy-note-line">
+        <span class="inline-label">辨析</span>
+        <span>{{ synsNote }}</span>
+      </p>
+      <p v-if="etymology" class="taxonomy-note-line">
+        <span class="inline-label">词源</span>
+        <span>{{ etymology }}</span>
       </p>
     </div>
 
@@ -414,6 +448,11 @@ ${props.questionText}
   font-size: 0.9rem;
   line-height: 1.5;
   color: var(--text-main);
+}
+
+.example-line {
+  color: var(--text-muted);
+  font-style: italic;
 }
 
 .en-pos {

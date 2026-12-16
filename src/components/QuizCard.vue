@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, ref } from 'vue';
 import type { Question } from '../db';
 
 const props = defineProps<{
@@ -11,6 +11,30 @@ const props = defineProps<{
 const emit = defineEmits<{
   (e: 'select', option: string): void;
 }>();
+
+const isPlayingAudio = ref(false);
+let activeAudio: HTMLAudioElement | null = null;
+
+const playPronunciation = () => {
+  const url = props.question.audio_url;
+  if (!url) return;
+  if (activeAudio) {
+    activeAudio.pause();
+    activeAudio = null;
+  }
+  const audio = new Audio(url);
+  activeAudio = audio;
+  isPlayingAudio.value = true;
+  audio.onended = () => {
+    isPlayingAudio.value = false;
+  };
+  audio.onerror = () => {
+    isPlayingAudio.value = false;
+  };
+  audio.play().catch(() => {
+    isPlayingAudio.value = false;
+  });
+};
 
 // Replace ___ in question text with a styled blank element
 const formattedQuestion = computed(() => {
@@ -40,7 +64,21 @@ const getOptionClass = (option: string) => {
     <div class="card-meta">
       <span class="badge badge-primary">{{ question.book_kind === 'vocab' ? '核心词库' : question.level }}</span>
       <span v-if="question.ipa" class="ipa-pill">{{ question.ipa }}</span>
-      <span v-else class="group-label">辨析组：{{ question.group_name }}</span>
+      <button
+        v-if="question.audio_url && isAnswered"
+        type="button"
+        class="audio-btn"
+        :class="{ playing: isPlayingAudio }"
+        @click="playPronunciation"
+        title="播放美式发音"
+      >
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+          <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+        </svg>
+        <span>发音</span>
+      </button>
+      <span v-else-if="!question.ipa" class="group-label">辨析组：{{ question.group_name }}</span>
     </div>
 
     <!-- Render formatted sentence with custom blank space styling -->
@@ -114,6 +152,34 @@ const getOptionClass = (option: string) => {
   background: var(--bg-subtle);
   padding: 0.12rem 0.5rem;
   border-radius: 6px;
+}
+
+.audio-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--primary);
+  background: var(--primary-light, rgba(37, 99, 235, 0.08));
+  border: 1px solid transparent;
+  padding: 0.14rem 0.55rem;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background 0.15s ease, transform 0.12s ease;
+}
+
+.audio-btn svg {
+  width: 14px;
+  height: 14px;
+}
+
+.audio-btn:hover {
+  background: rgba(37, 99, 235, 0.14);
+}
+
+.audio-btn.playing {
+  border-color: var(--primary);
 }
 
 .question-text {

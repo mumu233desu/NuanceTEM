@@ -17,9 +17,15 @@ export interface Question {
   taxonomy_notes?: string; // 辨析要点简记
   book_kind?: 'nuance' | 'vocab';
   ipa?: string;
+  audio_url?: string;
   senses?: string[];
   phrases?: string[];
   en_definitions?: { pos: string; def: string }[];
+  examples?: string[];
+  synonyms?: string[];
+  antonyms?: string[];
+  etymology?: string;
+  syns_note?: string;
 }
 
 // 标签分类元数据
