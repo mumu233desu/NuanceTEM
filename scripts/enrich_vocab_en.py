@@ -63,6 +63,8 @@ def clean_mw_text(text: str) -> str:
     s = s.replace("{gloss}", "(").replace("{/gloss}", ")")
     # Cross-reference tags: {sx|word|id|num}, {d_link|word|id}, {a_link|word}, {et_link|word|id}, {i_link|word|id}
     s = re.sub(r"\{(?:sx|d_link|a_link|et_link|i_link|mat|dxt)\|([^|}]+)(?:\|[^}]*)?\}", r"\1", s)
+    # Strip trailing MW homograph numbers like round:5 -> round
+    s = re.sub(r"\b([a-zA-Z-]+):\d+\b", r"\1", s)
     # Remove remaining {dx}...{/dx}, {dx_def}...{/dx_def}, {dx_ety}...{/dx_ety}, {ma}...{/ma}
     s = re.sub(r"\{(?:dx|dx_def|dx_ety|ma)\}.*?\{/(?:dx|dx_def|dx_ety|ma)\}", "", s)
     # Catch-all for any leftover {tag}
@@ -107,7 +109,7 @@ def extract_vis_from_dt(dt_list, out_examples: list[str], limit: int = 3):
                 extract_vis_from_dt(sub, out_examples, limit)
 
 
-def extract_collegiate_fields(data) -> dict:
+def extract_collegiate_fields(data, target_word: str = "") -> dict:
     if not isinstance(data, list) or not data or isinstance(data[0], str):
         return {}
 
@@ -117,9 +119,18 @@ def extract_collegiate_fields(data) -> dict:
     etymology = ""
     syns_note = ""
 
-    for entry in data[:3]:
-        if not isinstance(entry, dict):
-            continue
+    dict_entries = [e for e in data if isinstance(e, dict)]
+    if target_word:
+        tl = target_word.lower()
+        exact = [
+            e for e in dict_entries
+            if e.get("meta", {}).get("id", "").split(":")[0].lower() == tl
+        ]
+        entries_to_use = exact[:3] if exact else dict_entries[:1]
+    else:
+        entries_to_use = dict_entries[:2]
+
+    for entry in entries_to_use:
 
         # Audio URL from first available pronunciation
         if not audio_url:
@@ -187,7 +198,7 @@ def extract_collegiate_fields(data) -> dict:
     return result
 
 
-def extract_thesaurus_fields(data) -> dict:
+def extract_thesaurus_fields(data, target_word: str = "") -> dict:
     if not isinstance(data, list) or not data or isinstance(data[0], str):
         return {}
 
@@ -196,9 +207,18 @@ def extract_thesaurus_fields(data) -> dict:
     seen_syn: set[str] = set()
     seen_ant: set[str] = set()
 
-    for entry in data[:2]:
-        if not isinstance(entry, dict):
-            continue
+    dict_entries = [e for e in data if isinstance(e, dict)]
+    if target_word:
+        tl = target_word.lower()
+        exact = [
+            e for e in dict_entries
+            if e.get("meta", {}).get("id", "").split(":")[0].lower() == tl
+        ]
+        entries_to_use = exact[:2] if exact else dict_entries[:1]
+    else:
+        entries_to_use = dict_entries[:2]
+
+    for entry in entries_to_use:
         meta = entry.get("meta", {})
         for group in meta.get("syns", []):
             if not isinstance(group, list):
@@ -332,7 +352,7 @@ def main():
                         net_calls["collegiate"] += 1
                         time.sleep(args.delay)
                     if c_data is not None:
-                        c_fields = extract_collegiate_fields(c_data)
+                        c_fields = extract_collegiate_fields(c_data, word)
                         if c_fields:
                             item.update(c_fields)
                             changed = True
@@ -352,7 +372,7 @@ def main():
                         net_calls["thesaurus"] += 1
                         time.sleep(args.delay)
                     if t_data is not None:
-                        t_fields = extract_thesaurus_fields(t_data)
+                        t_fields = extract_thesaurus_fields(t_data, word)
                         if t_fields:
                             item.update(t_fields)
                             changed = True
